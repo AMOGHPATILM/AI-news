@@ -164,29 +164,51 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <span className="font-semibold uppercase tracking-wide text-[10px] text-ink">
             Sources:
           </span>
-          {story.sources.slice(0, isLead ? 4 : 3).map((src) => (
-            <React.Fragment key={src.canonical_url}>
-              <a
-                href={src.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 text-ink-soft underline decoration-rule underline-offset-2 hover:text-crimson hover:decoration-crimson"
-              >
-                {src.source_name}
-                <ExternalLink className="h-2.5 w-2.5 opacity-60" />
-              </a>
-              {src.hn_discussion_url && (
-                <a
-                  href={src.hn_discussion_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-ink-soft underline decoration-rule underline-offset-2 hover:text-crimson hover:decoration-crimson"
-                >
-                  HN Thread
-                </a>
-              )}
-            </React.Fragment>
-          ))}
+          {(() => {
+            const seenLabels = new Set<string>();
+            const topHnThread = story.sources.find((s) => s.hn_discussion_url)?.hn_discussion_url;
+            const displaySources = story.sources.filter((src) => {
+              const label =
+                src.source_id === "hacker_news" && src.source_domain !== "news.ycombinator.com"
+                  ? src.source_domain
+                  : src.source_name;
+              if (seenLabels.has(label)) return false;
+              seenLabels.add(label);
+              return true;
+            });
+            return (
+              <>
+                {displaySources.slice(0, isLead ? 4 : 3).map((src) => {
+                  const label =
+                    src.source_id === "hacker_news" && src.source_domain !== "news.ycombinator.com"
+                      ? src.source_domain
+                      : src.source_name;
+                  return (
+                    <a
+                      key={src.canonical_url}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 text-ink-soft underline decoration-rule underline-offset-2 hover:text-crimson hover:decoration-crimson"
+                    >
+                      {label}
+                      <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                    </a>
+                  );
+                })}
+                {topHnThread && (
+                  <a
+                    href={topHnThread}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-ink-soft underline decoration-rule underline-offset-2 hover:text-crimson hover:decoration-crimson"
+                  >
+                    HN Thread
+                  </a>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

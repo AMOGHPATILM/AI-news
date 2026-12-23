@@ -402,9 +402,17 @@ EDITION_HTML_TEMPLATE = """<!DOCTYPE html>
               <p class="summary">{{ lead.summary }}</p>
               <div class="story-sources">
                 <strong>Sources:</strong>
+                {% set ns = namespace(seen=[], hn_shown=false) %}
                 {% for src in lead.sources[:6] %}
-                  <a class="source-link" href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ src.source_name }}</a>
-                  {% if src.hn_discussion_url %}<a class="source-link" href="{{ src.hn_discussion_url }}" target="_blank" rel="noopener noreferrer">HN Discussion</a>{% endif %}
+                  {% set lbl = src.source_domain if (src.source_id == 'hacker_news' and src.source_domain != 'news.ycombinator.com') else src.source_name %}
+                  {% if lbl not in ns.seen %}
+                    {% set ns.seen = ns.seen + [lbl] %}
+                    <a class="source-link" href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ lbl }}</a>
+                  {% endif %}
+                  {% if src.hn_discussion_url and not ns.hn_shown %}
+                    {% set ns.hn_shown = true %}
+                    <a class="source-link" href="{{ src.hn_discussion_url }}" target="_blank" rel="noopener noreferrer">HN Discussion</a>
+                  {% endif %}
                 {% endfor %}
               </div>
               <div class="metrics">Score {{ lead.total_score }} · Quality {{ lead.quality_score }} · Impact {{ lead.impact_score }}{% if lead.hn_points %} · {{ lead.hn_points }} HN pts{% endif %}</div>

@@ -46,7 +46,9 @@ def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) 
         parts = [
             p.strip()
             for p in SENTENCE_SPLIT_RE.split(best)
-            if len(p.strip()) >= 25 and not IMAGE_CAPTION_RE.search(p)
+            if len(p.strip()) >= 32
+            and not IMAGE_CAPTION_RE.search(p)
+            and not p.strip().lower().startswith(("see also", "related:", "update:", "edit:"))
         ]
         selected: list[str] = []
         total_chars = 0
