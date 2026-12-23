@@ -83,7 +83,7 @@ class StoryClusterDraft:
 
 def cluster_articles(
     articles: list[dict[str, Any]],
-    similarity_threshold: float = 0.34,
+    similarity_threshold: float = 0.28,
     max_date_gap_days: int = 7,
 ) -> list[StoryClusterDraft]:
     """Deduplicate identical items and cluster multi-source coverage of the same story."""
@@ -116,7 +116,11 @@ def cluster_articles(
         ch = a.get("content_hash") or ""
         if ch:
             if ch in by_hash:
-                uf.union(i, by_hash[ch])
+                other = by_hash[ch]
+                ax_i = a.get("arxiv_id")
+                ax_o = articles[other].get("arxiv_id")
+                if not (ax_i and ax_o and ax_i != ax_o):
+                    uf.union(i, other)
             else:
                 by_hash[ch] = i
 
@@ -131,9 +135,10 @@ def cluster_articles(
         try:
             vec = TfidfVectorizer(
                 lowercase=True,
+                token_pattern=r"(?u)\b[a-z0-9][a-z0-9.\-+]*\b",
                 ngram_range=(1, 2),
                 min_df=1,
-                max_df=0.45,
+                max_df=0.45 if n >= 15 else 1.0,
                 sublinear_tf=True,
                 stop_words="english",
             )
@@ -176,6 +181,9 @@ def cluster_articles(
 
     drafts: list[StoryClusterDraft] = []
     for members in groups.values():
+        # Preserve max HN engagement across all merged records even if canonical URL collapses them.
+        hn_points = max(int(m.get("hn_points") or 0) for m in members)
+        hn_comments = max(int(m.get("hn_comments") or 0) for m in members)
         # Deduplicate exact canonical URLs within group just in case.
         seen_cu: set[str] = set()
         unique_members: list[dict[str, Any]] = []
@@ -191,8 +199,6 @@ def cluster_articles(
         primary_date = min(dates) if dates else primary.get("published_at", "")
         latest_date = max(dates) if dates else primary_date
         domains = {m.get("source_domain") or m.get("source_id") for m in unique_members}
-        hn_points = max(int(m.get("hn_points") or 0) for m in unique_members)
-        hn_comments = max(int(m.get("hn_comments") or 0) for m in unique_members)
 
         # Stable cluster key anchored on earliest/primary canonical URL for override persistence.
         key_seed = primary.get("arxiv_id") or primary.get("canonical_url") or primary.get("title", "")
