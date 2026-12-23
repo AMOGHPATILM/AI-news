@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #faf7f0;
+    color: #171614;
+  }
+
+  body {
+    font-feature-settings: "kern" 1, "liga" 1;
+    overflow-x: hidden;
+  }
+}
+
+.double-rule-y {
+  border-top: 4px double #171614;
+  border-bottom: 4px double #171614;
+}
+
+.broadsheet-rule-top {
+  border-top: 2px solid #171614;
+  border-bottom: 1px solid #d5cdbd;
+}
+
+/* Crisp subtle scrollbar for mobile section strip */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

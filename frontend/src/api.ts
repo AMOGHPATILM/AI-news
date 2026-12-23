@@ -1,0 +1,71 @@
+import type { EditionDetail, EditionSummary, SectionName } from "./types";
+
+async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const data = await resp.json();
+      detail = data.detail || detail;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export function fetchEditions(): Promise<{ editions: EditionSummary[] }> {
+  return jsonRequest("/api/editions");
+}
+
+export function fetchEdition(id: number): Promise<EditionDetail> {
+  return jsonRequest(`/api/editions/${id}`);
+}
+
+export function buildEdition(params: {
+  range_days: 7 | 30 | 60;
+  refresh_sources: boolean;
+  edition_id?: number | null;
+}): Promise<EditionDetail> {
+  return jsonRequest("/api/editions/build", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export function updateEditionItem(
+  editionId: number,
+  clusterId: number,
+  patch: {
+    pinned?: boolean;
+    hidden?: boolean;
+    section?: SectionName;
+    sort_order?: number;
+  }
+): Promise<EditionDetail> {
+  return jsonRequest(`/api/editions/${editionId}/items/${clusterId}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function reorderSection(
+  editionId: number,
+  section: SectionName,
+  clusterIds: number[]
+): Promise<EditionDetail> {
+  return jsonRequest(`/api/editions/${editionId}/reorder`, {
+    method: "POST",
+    body: JSON.stringify({ section, cluster_ids: clusterIds }),
+  });
+}
+
+export function publishEdition(editionId: number): Promise<EditionDetail> {
+  return jsonRequest(`/api/editions/${editionId}/publish`, {
+    method: "POST",
+  });
+}
