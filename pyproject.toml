@@ -1,0 +1,10 @@
+[project]
+name = "the-ai-times"
+version = "0.1.0"
+description = "A newspaper-style digest of global AI news with deduplication, clustering, editorial curation, and HTML/PDF export."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
