@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-SourceType = Literal["rss", "mirror_rss", "api_hn", "api_arxiv", "api_gdelt"]
+SourceType = Literal["rss", "mirror_rss", "api_hn", "api_arxiv", "api_gdelt", "api_gnews_rss"]
 SourceCategory = Literal[
     "official_lab",
     "tech_news",
@@ -52,7 +52,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=5.0,
         default_region="North America",
-        max_items=200,
+        max_items=1000,
         notes="Official RSS feed; carries historical archive entries filtered by edition window.",
     ),
     SourceConfig(
@@ -63,6 +63,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=5.0,
         default_region="Europe",
+        max_items=300,
         notes="Official DeepMind blog RSS (rolling window; accumulated locally).",
     ),
     SourceConfig(
@@ -84,6 +85,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         quality_tier=4.8,
         default_region="North America",
         section_hint="Research",
+        max_items=300,
         notes="Official Google Research blog RSS (rolling window; accumulated locally).",
     ),
     SourceConfig(
@@ -94,6 +96,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=4.6,
         default_region="Europe",
+        max_items=300,
         notes="Official Hugging Face RSS for open-weight models, releases, and research.",
     ),
     SourceConfig(
@@ -138,6 +141,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=5.0,
         default_region="North America",
+        max_items=300,
         notes="Community-maintained GitHub Actions RSS mirror (Anthropic has no native RSS).",
     ),
     SourceConfig(
@@ -148,6 +152,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=5.0,
         default_region="Europe",
+        max_items=500,
         notes="Community-maintained GitHub Actions RSS mirror (Mistral has no native RSS).",
     ),
     SourceConfig(
@@ -158,6 +163,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         category="official_lab",
         quality_tier=4.8,
         default_region="North America",
+        max_items=200,
         notes="Community-maintained GitHub Actions RSS mirror (xAI has no native RSS).",
     ),
     # --- Tech & AI Journalism ---
@@ -236,6 +242,17 @@ SOURCES: tuple[SourceConfig, ...] = (
     ),
     # --- Date-Searchable Free APIs ---
     SourceConfig(
+        id="google_news_rss",
+        name="Google News RSS (Date Search)",
+        url="https://news.google.com/rss/search",
+        source_type="api_gnews_rss",
+        category="international",
+        quality_tier=3.7,
+        default_region="Global",
+        supports_date_search=True,
+        notes="Free after:/before: date-searchable news index covering global labs, press, and historical months (e.g. Jan 2026).",
+    ),
+    SourceConfig(
         id="hacker_news",
         name="Hacker News (Algolia)",
         url="https://hn.algolia.com/api/v1/search",
@@ -244,7 +261,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         quality_tier=3.5,
         default_region="Global",
         supports_date_search=True,
-        notes="Date-searchable API providing full 7/30/60-day coverage plus community points/comments.",
+        notes="Date-searchable API providing full historical coverage (chunked by month) plus community points/comments.",
     ),
     SourceConfig(
         id="arxiv_api",
@@ -268,7 +285,7 @@ SOURCES: tuple[SourceConfig, ...] = (
         default_region="Global",
         section_hint="Around the World",
         supports_date_search=True,
-        notes="Date-searchable global news API (>=5.5s spacing; prone to occasional HTTP 429 rate limits).",
+        notes="Date-searchable global news API (~last 90 days only; >=5.5s spacing; prone to occasional HTTP 429).",
     ),
 )
 

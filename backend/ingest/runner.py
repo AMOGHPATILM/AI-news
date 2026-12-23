@@ -13,6 +13,7 @@ from backend.config import SOURCES, SourceConfig
 from backend.db import connect, get_source_health_snapshot, init_db, upsert_article, utc_now_iso
 from backend.ingest.arxiv import fetch_arxiv
 from backend.ingest.gdelt import fetch_gdelt
+from backend.ingest.google_news import fetch_google_news
 from backend.ingest.hackernews import fetch_hackernews
 from backend.ingest.rss import FetchResult, fetch_rss
 
@@ -27,6 +28,8 @@ async def _run_source(
     if source.source_type in ("rss", "mirror_rss"):
         async with sem:
             return await fetch_rss(client, source, window_start, window_end)
+    if source.source_type == "api_gnews_rss":
+        return await fetch_google_news(client, source, window_start, window_end)
     if source.source_type == "api_hn":
         return await fetch_hackernews(client, source, window_start, window_end)
     if source.source_type == "api_arxiv":
@@ -36,16 +39,46 @@ async def _run_source(
     return FetchResult(source_id=source.id, status="skipped", error_message=f"Unknown type: {source.source_type}")
 
 
+def resolve_window(
+    range_days: int | None = 30,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> tuple[datetime, datetime, int]:
+    """Resolve explicit YYYY-MM-DD bounds or relative range_days into UTC datetimes + day count."""
+    now = datetime.now(timezone.utc)
+    if start_date:
+        ws = datetime.strptime(start_date[:10], "%Y-%m-%d").replace(
+            hour=0, minute=0, second=0, tzinfo=timezone.utc
+        )
+        if end_date:
+            we = datetime.strptime(end_date[:10], "%Y-%m-%d").replace(
+                hour=23, minute=59, second=59, tzinfo=timezone.utc
+            )
+        else:
+            we = now
+        if we > now:
+            we = now
+        if ws >= we:
+            raise ValueError("start_date must be earlier than end_date")
+        days = max(1, (we.date() - ws.date()).days + 1)
+        return ws, we, days
+    days = max(1, min(730, int(range_days or 30)))
+    we = now
+    ws = we - timedelta(days=days)
+    return ws, we, days
+
+
 async def run_ingestion(
     range_days: int = 30,
+    start_date: str | None = None,
+    end_date: str | None = None,
     db_path: Path | str | None = None,
     include_source_ids: set[str] | None = None,
     skip_gdelt: bool = False,
 ) -> dict[str, Any]:
-    """Fetch all enabled sources for the last `range_days`, persist items and health logs."""
+    """Fetch all enabled sources for any date window, persist items and health logs."""
     init_db(db_path)
-    window_end = datetime.now(timezone.utc)
-    window_start = window_end - timedelta(days=range_days)
+    window_start, window_end, resolved_days = resolve_window(range_days, start_date, end_date)
     started_at = utc_now_iso()
 
     with connect(db_path) as conn:
@@ -54,7 +87,7 @@ async def run_ingestion(
             INSERT INTO fetch_runs (started_at, range_days, window_start, window_end, status)
             VALUES (?, ?, ?, ?, 'running')
             """,
-            (started_at, range_days, window_start.replace(microsecond=0).isoformat(), window_end.replace(microsecond=0).isoformat()),
+            (started_at, resolved_days, window_start.replace(microsecond=0).isoformat(), window_end.replace(microsecond=0).isoformat()),
         )
         run_id = int(cur.lastrowid)
 

@@ -165,6 +165,22 @@ CREATE TABLE IF NOT EXISTS edition_items (
 
 CREATE INDEX IF NOT EXISTS idx_edition_items_section
     ON edition_items(edition_id, section, hidden, pinned DESC, sort_order ASC);
+
+CREATE TABLE IF NOT EXISTS article_reader_cache (
+    article_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL,           -- ok | partial | blocked | error
+    http_status INTEGER,
+    extracted_title TEXT,
+    author TEXT,
+    published_at TEXT,
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    comments_json TEXT NOT NULL DEFAULT '[]',
+    word_count INTEGER NOT NULL DEFAULT 0,
+    read_minutes INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    fetched_at TEXT NOT NULL,
+    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+);
 """
 
 

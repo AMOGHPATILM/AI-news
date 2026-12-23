@@ -27,20 +27,35 @@ SECTION_LIMITS: dict[str, int] = {
 }
 
 
+def _format_subtitle(ws: datetime, we: datetime, days: int, explicit_dates: bool) -> str:
+    if explicit_dates and ws.day == 1 and ws.year == we.year and ws.month == we.month:
+        return f"{ws.strftime('%B %Y')} Edition · {ws.strftime('%b %d')} – {we.strftime('%b %d, %Y')}"
+    return f"{days}-Day Global AI Digest · {ws.strftime('%b %d, %Y')} – {we.strftime('%b %d, %Y')}"
+
+
 async def build_edition(
     range_days: int = 30,
+    start_date: str | None = None,
+    end_date: str | None = None,
     db_path: Path | str | None = None,
     edition_id: int | None = None,
     fetch_run_id: int | None = None,
     allow_llm: bool = True,
 ) -> dict[str, Any]:
     """Cluster, classify, rank, summarize, and persist a curated draft edition."""
+    from backend.ingest.runner import resolve_window
+
     init_db(db_path)
-    window_end = datetime.now(timezone.utc)
-    window_start = window_end - timedelta(days=range_days)
+    window_start, window_end, resolved_days = resolve_window(range_days, start_date, end_date)
+    explicit_dates = bool(start_date)
     ws_iso = window_start.replace(microsecond=0).isoformat()
     we_iso = window_end.replace(microsecond=0).isoformat()
     now_iso = utc_now_iso()
+    window_key = (
+        f"w{window_start.strftime('%Y%m%d')}_{window_end.strftime('%Y%m%d')}"
+        if explicit_dates
+        else f"r{resolved_days}"
+    )
 
     with connect(db_path) as conn:
         rows = conn.execute(
@@ -59,7 +74,6 @@ async def build_edition(
 
     drafts = cluster_articles(articles)
 
-    enriched: list[dict[str, Any]] = []
     # Bound LLM concurrency if enabled (extractive is instant & local).
     llm_sem = asyncio.Semaphore(4)
 
@@ -83,7 +97,7 @@ async def build_edition(
                 allow_llm=allow_llm,
             )
         return {
-            "cluster_key": f"r{range_days}:{draft.cluster_key}",
+            "cluster_key": f"{window_key}:{draft.cluster_key}",
             "headline": primary["title"],
             "summary": summary,
             "summary_method": method,
@@ -100,7 +114,7 @@ async def build_edition(
             **scores,
         }
 
-    # Process top clusters (cap to keep build snappy; LLM runs only on top stories included in edition).
+    # Process top clusters (scale slightly higher for multi-month/historical editions).
     drafts.sort(
         key=lambda d: (
             d.domain_count,
@@ -112,7 +126,8 @@ async def build_edition(
         ),
         reverse=True,
     )
-    processed = await asyncio.gather(*[_process(d) for d in drafts[:220]])
+    cap = 320 if resolved_days > 60 else 220
+    processed = await asyncio.gather(*[_process(d) for d in drafts[:cap]])
     processed.sort(key=lambda c: c["total_score"], reverse=True)
 
     # Select balanced items per section.
@@ -237,13 +252,10 @@ async def build_edition(
                 )
 
         # Create or update edition.
+        subtitle = _format_subtitle(window_start, window_end, resolved_days, explicit_dates)
         if edition_id is None:
             next_issue = int(
                 conn.execute("SELECT COALESCE(MAX(issue_number), 0) + 1 AS n FROM editions").fetchone()["n"]
-            )
-            subtitle = (
-                f"{range_days}-Day Global AI Digest · "
-                f"{window_start.strftime('%b %d')} – {window_end.strftime('%b %d, %Y')}"
             )
             cur = conn.execute(
                 """
@@ -255,7 +267,7 @@ async def build_edition(
                 (
                     next_issue,
                     subtitle,
-                    range_days,
+                    resolved_days,
                     ws_iso,
                     we_iso,
                     fetch_run_id,
@@ -266,10 +278,6 @@ async def build_edition(
             )
             edition_id = int(cur.lastrowid)
         else:
-            subtitle = (
-                f"{range_days}-Day Global AI Digest · "
-                f"{window_start.strftime('%b %d')} – {window_end.strftime('%b %d, %Y')}"
-            )
             conn.execute(
                 """
                 UPDATE editions SET
@@ -277,7 +285,7 @@ async def build_edition(
                     fetch_run_id = ?, source_health_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (subtitle, range_days, ws_iso, we_iso, fetch_run_id, json.dumps(health, ensure_ascii=False), now_iso, edition_id),
+                (subtitle, resolved_days, ws_iso, we_iso, fetch_run_id, json.dumps(health, ensure_ascii=False), now_iso, edition_id),
             )
 
         # Preserve any existing pinned/hidden/sort_order overrides on rebuild.

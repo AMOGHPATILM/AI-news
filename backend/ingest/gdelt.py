@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -109,7 +109,25 @@ async def fetch_gdelt(
     window_end: datetime,
 ) -> FetchResult:
     t0 = time.monotonic()
-    now_iso = to_iso_utc(datetime.now(timezone.utc))
+    now_utc = datetime.now(timezone.utc)
+    now_iso = to_iso_utc(now_utc)
+    gdelt_cutoff = now_utc - timedelta(days=89)
+    if window_end < gdelt_cutoff:
+        return FetchResult(
+            source_id=source.id,
+            status="skipped",
+            duration_ms=0,
+            gap_note=(
+                f"GDELT DOC 2.0 API only searches roughly the last 90 days "
+                f"(after {gdelt_cutoff.date().isoformat()}); historical coverage relies on "
+                f"Google News RSS, HN Algolia, arXiv, and archive feeds."
+            ),
+        )
+    clamped_note = ""
+    if window_start < gdelt_cutoff:
+        window_start = gdelt_cutoff
+        clamped_note = f" (clamped to {gdelt_cutoff.date().isoformat()} due to GDELT ~90-day API limit)"
+
     seen_urls: set[str] = set()
     items: list[dict[str, Any]] = []
     dates: list[datetime] = []
@@ -267,10 +285,10 @@ async def fetch_gdelt(
 
     if errors:
         status = "rate_limited" if rate_limited_hits and not items else "partial"
-        gap_note = f"GDELT partial coverage ({len(GDELT_REGIONAL_QUERIES) - len(errors)}/{len(GDELT_REGIONAL_QUERIES)} regions succeeded): {'; '.join(errors[:3])}"
+        gap_note = f"GDELT partial coverage ({len(GDELT_REGIONAL_QUERIES) - len(errors)}/{len(GDELT_REGIONAL_QUERIES)} regions succeeded){clamped_note}: {'; '.join(errors[:3])}"
     else:
-        status = "ok"
-        gap_note = "GDELT provides headline/URL/date metadata only (no full article body text)."
+        status = "partial" if clamped_note else "ok"
+        gap_note = f"GDELT provides headline/URL/date metadata only{clamped_note}."
 
     return FetchResult(
         source_id=source.id,

@@ -14,10 +14,11 @@ from pydantic import BaseModel, Field
 from backend.config import BASE_DIR, SECTIONS, SOURCES, get_settings
 from backend.db import connect, get_source_health_snapshot, init_db, utc_now_iso
 from backend.export.renderer import render_edition_html, render_edition_pdf
-from backend.ingest.runner import run_ingestion
+from backend.ingest.runner import resolve_window, run_ingestion
 from backend.pipeline.edition_builder import build_edition, get_edition_detail
+from backend.reader import get_article_reader
 
-app = FastAPI(title="The AI Times API", version="1.0.0")
+app = FastAPI(title="The AI Times API", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,7 +35,9 @@ def _startup() -> None:
 
 
 class BuildEditionRequest(BaseModel):
-    range_days: Literal[7, 30, 60] = 30
+    range_days: int = Field(default=30, ge=1, le=730)
+    start_date: str | None = None
+    end_date: str | None = None
     refresh_sources: bool = False
     skip_gdelt: bool = False
     edition_id: int | None = None
@@ -75,6 +78,38 @@ def api_sources_health(run_id: int | None = Query(default=None)) -> dict:
         return get_source_health_snapshot(conn, run_id=run_id)
 
 
+@app.get("/api/articles/{article_id}/reader")
+async def api_article_reader(
+    article_id: int,
+    refresh: bool = Query(default=False),
+    cluster_id: int | None = Query(default=None),
+) -> dict:
+    try:
+        return await get_article_reader(article_id, refresh=refresh, cluster_id=cluster_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+
+@app.get("/api/clusters/{cluster_id}/reader")
+async def api_cluster_reader(
+    cluster_id: int,
+    refresh: bool = Query(default=False),
+) -> dict:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT article_id FROM story_cluster_articles
+            WHERE cluster_id = ?
+            ORDER BY is_primary DESC, article_id ASC
+            LIMIT 1
+            """,
+            (cluster_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Story cluster not found")
+    return await get_article_reader(int(row["article_id"]), refresh=refresh, cluster_id=cluster_id)
+
+
 @app.get("/api/editions")
 def api_list_editions() -> dict:
     with connect() as conn:
@@ -93,14 +128,24 @@ def api_list_editions() -> dict:
 
 @app.post("/api/editions/build")
 async def api_build_edition(req: BuildEditionRequest) -> dict:
+    try:
+        ws, we, _ = resolve_window(req.range_days, req.start_date, req.end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     fetch_run_id: int | None = None
     with connect() as conn:
-        existing_articles = int(
-            conn.execute("SELECT COUNT(*) AS c FROM articles").fetchone()["c"]
+        existing_in_window = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM articles WHERE published_at >= ? AND published_at <= ?",
+                (ws.replace(microsecond=0).isoformat(), we.replace(microsecond=0).isoformat()),
+            ).fetchone()["c"]
         )
-    if req.refresh_sources or existing_articles == 0:
+    if req.refresh_sources or existing_in_window == 0:
         snapshot = await run_ingestion(
             range_days=req.range_days,
+            start_date=req.start_date,
+            end_date=req.end_date,
             skip_gdelt=req.skip_gdelt,
         )
         if snapshot.get("run"):
@@ -108,6 +153,8 @@ async def api_build_edition(req: BuildEditionRequest) -> dict:
 
     return await build_edition(
         range_days=req.range_days,
+        start_date=req.start_date,
+        end_date=req.end_date,
         edition_id=req.edition_id,
         fetch_run_id=fetch_run_id,
     )

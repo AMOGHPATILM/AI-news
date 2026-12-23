@@ -52,9 +52,15 @@ def _extract_page_date(html_text: str) -> str | None:
 
 
 async def cmd_fetch(args: argparse.Namespace) -> None:
-    snapshot = await run_ingestion(range_days=args.days, skip_gdelt=args.skip_gdelt)
+    snapshot = await run_ingestion(
+        range_days=args.days,
+        start_date=args.start or None,
+        end_date=args.end or None,
+        skip_gdelt=args.skip_gdelt,
+    )
     s = snapshot["summary"]
-    print(f"Fetch run #{snapshot['run']['id']} ({args.days} days): OK={s['ok']} Partial={s['partial']} RateLimited={s['rate_limited']} Failed={s['failed']}")
+    label = f"{args.start}..{args.end}" if args.start else f"{args.days} days"
+    print(f"Fetch run #{snapshot['run']['id']} ({label}): OK={s['ok']} Partial={s['partial']} RateLimited={s['rate_limited']} Failed={s['failed']}")
     print(f"Total fetched={snapshot['run']['total_fetched']} New saved={snapshot['run']['total_new']}")
     for src in snapshot["sources"]:
         note = src["error_message"] or src["gap_note"] or ""
@@ -62,7 +68,12 @@ async def cmd_fetch(args: argparse.Namespace) -> None:
 
 
 async def cmd_build(args: argparse.Namespace) -> None:
-    ed = await build_edition(range_days=args.days, allow_llm=not args.no_llm)
+    ed = await build_edition(
+        range_days=args.days,
+        start_date=args.start or None,
+        end_date=args.end or None,
+        allow_llm=not args.no_llm,
+    )
     print(f"Built Edition #{ed['issue_number']} (id={ed['id']}): {ed['subtitle']}")
     for sec in SECTIONS:
         print(f"  {sec:20s}: {len(ed['sections'].get(sec, []))} stories")
@@ -128,7 +139,6 @@ async def cmd_verify(args: argparse.Namespace) -> None:
                         else:
                             match_str = "DIFF"
                     elif "arxiv.org/abs/" in url:
-                        # arXiv stores UTC submission date in API metadata; confirm page mentions paper id.
                         if primary_src.get("arxiv_id") and primary_src["arxiv_id"] in resp.text:
                             page_date = "verified id"
                             match_str = "YES"
@@ -149,11 +159,15 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_fetch = sub.add_parser("fetch", help="Fetch articles from all configured sources")
-    p_fetch.add_argument("--days", type=int, choices=[7, 30, 60], default=30)
+    p_fetch.add_argument("--days", type=int, default=30)
+    p_fetch.add_argument("--start", type=str, default="", help="Start date YYYY-MM-DD")
+    p_fetch.add_argument("--end", type=str, default="", help="End date YYYY-MM-DD")
     p_fetch.add_argument("--skip-gdelt", action="store_true")
 
     p_build = sub.add_parser("build", help="Cluster, rank, and build an edition from SQLite")
-    p_build.add_argument("--days", type=int, choices=[7, 30, 60], default=30)
+    p_build.add_argument("--days", type=int, default=30)
+    p_build.add_argument("--start", type=str, default="", help="Start date YYYY-MM-DD")
+    p_build.add_argument("--end", type=str, default="", help="End date YYYY-MM-DD")
     p_build.add_argument("--no-llm", action="store_true")
     p_build.add_argument("--export-dir", type=str, default="")
 
