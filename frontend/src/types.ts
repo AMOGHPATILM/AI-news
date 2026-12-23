@@ -117,7 +117,7 @@ export interface EditionSummary {
   issue_number: number;
   title: string;
   subtitle: string;
-  range_days: 7 | 30 | 60;
+  range_days: number;
   window_start: string;
   window_end: string;
   status: "draft" | "published";
@@ -132,7 +132,7 @@ export interface EditionDetail {
   issue_number: number;
   title: string;
   subtitle: string;
-  range_days: 7 | 30 | 60;
+  range_days: number;
   window_start: string;
   window_end: string;
   status: "draft" | "published";
@@ -148,4 +148,55 @@ export interface EditionDetail {
   sections: Record<SectionName, Story[]>;
   hidden_stories: Story[];
   source_health: SourceHealthSnapshot;
+}
+
+export interface ReaderBlock {
+  type: "h2" | "p" | "quote" | "li";
+  text: string;
+}
+
+export interface ReaderComment {
+  id: string;
+  author: string;
+  created_at: string;
+  text: string;
+  reply_count: number;
+}
+
+export interface ReaderAlternateSource {
+  id: number;
+  source_id: string;
+  source_name: string;
+  source_domain: string;
+  url: string;
+  title: string;
+  published_at: string;
+  hn_object_id?: string | null;
+  arxiv_id?: string | null;
+}
+
+export interface ReaderPayload {
+  article_id: number;
+  source_id: string;
+  source_name: string;
+  source_domain: string;
+  url: string;
+  title: string;
+  author: string;
+  published_at: string;
+  region: string;
+  status: "ok" | "partial" | "blocked" | "error";
+  http_status: number | null;
+  blocks: ReaderBlock[];
+  comments: ReaderComment[];
+  word_count: number;
+  read_minutes: number;
+  message: string | null;
+  cached: boolean;
+  extra_links: {
+    arxiv_html?: string;
+    arxiv_pdf?: string;
+    hn_discussion?: string;
+  };
+  alternate_sources: ReaderAlternateSource[];
 }

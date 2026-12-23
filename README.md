@@ -8,12 +8,13 @@ Every headline, date, region, summary, and hyperlink traces directly to a fetche
 
 ## Features
 
-- **Flexible edition windows**: 7, 30, or 60 days
+- **Flexible edition windows**: quick presets (`7d`, `30d`, `60d`) plus **Custom** range controls — pick any number of days (`1–730`), any month/year (e.g., **Jan 2026**), or exact `From`/`To` calendar dates
+- **In-App Reader View**: click any story headline or **Read here** to read clean extracted article text inside The AI Times (via `trafilatura`, cached locally in SQLite), switch between alternate sources in a story cluster, and read top Hacker News comments inline — with honest notices and direct **"Open original"** attribution links for paywalled/bot-blocked sites
 - **Broad free source mix**:
   - Official AI lab & big-tech RSS feeds (OpenAI, Google DeepMind, Google AI, Google Research, Hugging Face, Microsoft Research, NVIDIA, AWS ML)
   - Clearly labeled community RSS mirrors for labs without native RSS (Anthropic, Mistral AI, xAI via `0xSMW/rss-feeds`)
   - Tech & AI journalism RSS feeds (TechCrunch AI, The Verge AI, Ars Technica AI, MIT Technology Review AI, Wired AI, Rest of World, Simon Willison's Weblog)
-  - Date-searchable APIs for full 30/60-day reach: **Hacker News (Algolia)**, **arXiv API**, and **GDELT DOC 2.0** (international coverage)
+  - Date-searchable APIs for full historical reach: **Google News RSS (`after:`/`before:`)**, chunked **Hacker News (Algolia)**, chunked **arXiv API**, and **GDELT DOC 2.0** (~last 90 days)
 - **Deduplication & story clustering**: URL canonicalization (tracking stripping + arXiv ID normalization), exact hash dedup, and TF-IDF + entity/date-gated cross-source clustering
 - **Transparent ranking**: weighted composite score across **source breadth**, **source quality**, **impact** (HN points/comments, official labs, high-impact cues), and **recency**, with expandable score breakdown per story
 - **Six newspaper sections**: `Top Stories`, `Models & Products`, `Research`, `Business`, `Policy`, and `Around the World` (with regional filter pills)
@@ -67,7 +68,7 @@ cd ..
 ```bash
 .venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
-Open `http://127.0.0.1:8000` in your browser. (You can also trigger fetches directly from the **Fetch & Build** button in the toolbar.)
+Open `http://127.0.0.1:8000` in your browser. (You can also trigger fetches directly from the **Fetch & Build** or **Custom** range controls in the toolbar.)
 
 For frontend hot-reload during development:
 ```bash
@@ -80,8 +81,9 @@ cd frontend && npm run dev
 
 | Command | Description |
 | --- | --- |
-| `.venv/bin/python -m backend.cli fetch --days 30` | Fetch all configured sources for 7, 30, or 60 days into `data/ai_times.db` and print per-source health |
-| `.venv/bin/python -m backend.cli build --days 30 --export-dir exports` | Cluster, classify, rank, summarize, persist an edition, and export HTML + PDF |
+| `.venv/bin/python -m backend.cli fetch --days 30` | Fetch all configured sources for any number of days into `data/ai_times.db` and print per-source health |
+| `.venv/bin/python -m backend.cli fetch --start 2026-01-01 --end 2026-01-31` | Fetch historical coverage for an exact calendar range (e.g., January 2026) |
+| `.venv/bin/python -m backend.cli build --start 2026-01-01 --end 2026-01-31 --export-dir exports` | Build a named edition for any exact range and export HTML + PDF |
 | `.venv/bin/python -m backend.cli verify --edition-id 1 --sample 20` | Check a random sample of live source URLs for HTTP status and matching page dates |
 
 ---

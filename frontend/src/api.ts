@@ -1,4 +1,4 @@
-import type { EditionDetail, EditionSummary, SectionName } from "./types";
+import type { EditionDetail, EditionSummary, ReaderPayload, SectionName } from "./types";
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
@@ -27,7 +27,9 @@ export function fetchEdition(id: number): Promise<EditionDetail> {
 }
 
 export function buildEdition(params: {
-  range_days: 7 | 30 | 60;
+  range_days: number;
+  start_date?: string | null;
+  end_date?: string | null;
   refresh_sources: boolean;
   edition_id?: number | null;
 }): Promise<EditionDetail> {
@@ -35,6 +37,23 @@ export function buildEdition(params: {
     method: "POST",
     body: JSON.stringify(params),
   });
+}
+
+export function fetchClusterReader(
+  clusterId: number,
+  refresh = false
+): Promise<ReaderPayload> {
+  return jsonRequest(`/api/clusters/${clusterId}/reader?refresh=${refresh}`);
+}
+
+export function fetchArticleReader(
+  articleId: number,
+  clusterId?: number,
+  refresh = false
+): Promise<ReaderPayload> {
+  const q = new URLSearchParams({ refresh: String(refresh) });
+  if (clusterId !== undefined) q.set("cluster_id", String(clusterId));
+  return jsonRequest(`/api/articles/${articleId}/reader?${q.toString()}`);
 }
 
 export function updateEditionItem(

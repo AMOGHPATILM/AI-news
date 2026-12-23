@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -17,6 +18,7 @@ interface StoryCardProps {
   editMode: boolean;
   index: number;
   totalInSection: number;
+  onOpenReader: (story: Story) => void;
   onPin: (story: Story) => void;
   onHide: (story: Story) => void;
   onMove: (story: Story, direction: -1 | 1) => void;
@@ -63,6 +65,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   editMode,
   index,
   totalInSection,
+  onOpenReader,
   onPin,
   onHide,
   onMove,
@@ -73,7 +76,6 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   isDragTarget,
 }) => {
   const [expanded, setExpanded] = useState(false);
-  const primaryUrl = story.sources[0]?.url || "#";
   const isLead = variant === "lead";
 
   return (
@@ -126,7 +128,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           )}
         </div>
 
-        {/* Headline */}
+        {/* Headline opens In-App Reader View */}
         <h3
           className={[
             "font-display font-bold leading-snug text-ink transition-colors group-hover:text-crimson",
@@ -137,14 +139,13 @@ export const StoryCard: React.FC<StoryCardProps> = ({
               : "text-[1.16rem] leading-[1.26]",
           ].join(" ")}
         >
-          <a
-            href={primaryUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:underline hover:decoration-crimson/60 hover:underline-offset-2"
+          <button
+            type="button"
+            onClick={() => onOpenReader(story)}
+            className="text-left hover:underline hover:decoration-crimson/60 hover:underline-offset-2"
           >
             {story.headline}
-          </a>
+          </button>
         </h3>
 
         {/* 2-3 sentence summary */}
@@ -212,21 +213,30 @@ export const StoryCard: React.FC<StoryCardProps> = ({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-muted hover:text-ink"
-          >
-            <span>Score {Math.round(story.total_score)}</span>
-            {story.sources.length > (isLead ? 4 : 3) && (
-              <span>· +{story.sources.length - (isLead ? 4 : 3)} more</span>
-            )}
-            {expanded ? (
-              <ChevronUp className="h-3 w-3" />
-            ) : (
-              <ChevronDown className="h-3 w-3" />
-            )}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenReader(story)}
+              className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-crimson hover:underline"
+            >
+              <BookOpen className="h-3 w-3" /> Read here
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-muted hover:text-ink"
+            >
+              <span>Score {Math.round(story.total_score)}</span>
+              {story.sources.length > (isLead ? 4 : 3) && (
+                <span>· +{story.sources.length - (isLead ? 4 : 3)} more</span>
+              )}
+              {expanded ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          </div>
 
           {story.summary_method.startsWith("llm:") && (
             <span className="font-mono text-[9px] uppercase tracking-wider text-muted">

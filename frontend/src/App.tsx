@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Calendar,
   CheckCircle2,
   Download,
   Edit3,
@@ -21,6 +22,7 @@ import {
   updateEditionItem,
 } from "./api";
 import { ArchiveDrawer } from "./components/ArchiveDrawer";
+import { ReaderDrawer } from "./components/ReaderDrawer";
 import { SourceHealthDrawer } from "./components/SourceHealthDrawer";
 import { StoryCard } from "./components/StoryCard";
 import {
@@ -31,12 +33,25 @@ import {
   type Story,
 } from "./types";
 
-const RANGE_OPTIONS: (7 | 30 | 60)[] = [7, 30, 60];
+const RANGE_OPTIONS: number[] = [7, 30, 60];
+
+function monthBounds(ym: string): { start: string; end: string } | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]); // 1..12
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, "0");
+  return {
+    start: `${year}-${mm}-01`,
+    end: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
 
 export function App() {
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editions, setEditions] = useState<EditionSummary[]>([]);
-  const [rangeDays, setRangeDays] = useState<7 | 30 | 60>(30);
+  const [rangeDays, setRangeDays] = useState<number>(30);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +61,12 @@ export function App() {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [regionFilter, setRegionFilter] = useState<string>("All");
+  const [readerStory, setReaderStory] = useState<Story | null>(null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customDays, setCustomDays] = useState<string>("120");
+  const [customMonth, setCustomMonth] = useState<string>("2026-01");
+  const [customStart, setCustomStart] = useState<string>("2026-01-01");
+  const [customEnd, setCustomEnd] = useState<string>("2026-01-31");
   const [dragState, setDragState] = useState<{
     section: SectionName;
     fromIndex: number;
@@ -102,10 +123,13 @@ export function App() {
     }
   };
 
-  const handleRangeChange = async (days: 7 | 30 | 60) => {
+  const handleRangeChange = async (days: number) => {
     setRangeDays(days);
-    // Reuse latest edition for that range if one exists, otherwise rebuild quickly from DB.
-    const existing = editions.find((ed) => ed.range_days === days);
+    setCustomOpen(false);
+    // Reuse latest relative edition matching that day count (skip explicit-month editions when switching presets).
+    const existing = editions.find(
+      (ed) => ed.range_days === days && !ed.subtitle.includes("Edition ·")
+    );
     if (existing) {
       await handleSelectEdition(existing.id);
     } else if (edition) {
@@ -121,6 +145,55 @@ export function App() {
       } finally {
         setWorking(null);
       }
+    }
+  };
+
+  const handleBuildCustomDates = async (start: string, end: string) => {
+    if (!start || !end) {
+      setError("Please select both a start date and an end date.");
+      return;
+    }
+    try {
+      setError(null);
+      setWorking(`Fetching historical AI news for ${start} → ${end} (Google News, HN, arXiv, archives)…`);
+      const built = await buildEdition({
+        range_days: 30,
+        start_date: start,
+        end_date: end,
+        refresh_sources: true,
+      });
+      setEdition(built);
+      setRangeDays(built.range_days);
+      await refreshArchive();
+      setRegionFilter("All");
+      setCustomOpen(false);
+      showToast(`Built Issue #${built.issue_number}: ${built.subtitle}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Custom date fetch failed");
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const handleBuildCustomDays = async () => {
+    const parsed = Math.max(1, Math.min(730, Math.round(Number(customDays) || 30)));
+    setRangeDays(parsed);
+    try {
+      setError(null);
+      setWorking(`Fetching last ${parsed} days across date-searchable & archive sources…`);
+      const built = await buildEdition({
+        range_days: parsed,
+        refresh_sources: true,
+      });
+      setEdition(built);
+      await refreshArchive();
+      setRegionFilter("All");
+      setCustomOpen(false);
+      showToast(`Built Issue #${built.issue_number} (last ${parsed} days)`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Custom day range fetch failed");
+    } finally {
+      setWorking(null);
     }
   };
 
@@ -319,7 +392,7 @@ export function App() {
                     onClick={() => handleRangeChange(d)}
                     className={[
                       "px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
-                      rangeDays === d
+                      rangeDays === d && !customOpen
                         ? "bg-ink text-paper"
                         : "text-ink hover:bg-rule/40",
                     ].join(" ")}
@@ -327,6 +400,21 @@ export function App() {
                     {d}d
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={!!working}
+                  onClick={() => setCustomOpen((v) => !v)}
+                  className={[
+                    "inline-flex items-center gap-1 border-l border-ink px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
+                    customOpen || !RANGE_OPTIONS.includes(rangeDays)
+                      ? "bg-ink text-paper"
+                      : "text-ink hover:bg-rule/40",
+                  ].join(" ")}
+                  title="Pick any number of days, month (e.g. Jan 2026), or exact dates"
+                >
+                  <Calendar className="h-3 w-3" />
+                  <span>Custom</span>
+                </button>
               </div>
 
               <button
@@ -449,6 +537,109 @@ export function App() {
             </nav>
           )}
         </div>
+
+        {/* Custom Date Range / Month Picker Bar */}
+        {customOpen && (
+          <div className="mt-3 border border-ink bg-card p-4 text-xs shadow-sm">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Option A: Custom N days */}
+              <div className="space-y-1.5">
+                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                  Custom Days (1–730)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={730}
+                    value={customDays}
+                    onChange={(e) => setCustomDays(e.target.value)}
+                    className="w-24 border border-rule bg-paper px-2 py-1.5 font-mono text-xs text-ink focus:border-ink focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={handleBuildCustomDays}
+                    className="border border-ink bg-ink px-3 py-1.5 font-sans text-xs font-semibold text-paper hover:bg-ink/90 disabled:opacity-50"
+                  >
+                    Fetch Last {customDays || "N"}d
+                  </button>
+                </div>
+              </div>
+
+              {/* Option B: Month / Year shortcut (e.g. Jan 2026) */}
+              <div className="space-y-1.5">
+                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                  Pick a Month (e.g. Jan 2026)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="month"
+                    value={customMonth}
+                    max="2026-12"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomMonth(val);
+                      const bounds = monthBounds(val);
+                      if (bounds) {
+                        setCustomStart(bounds.start);
+                        setCustomEnd(bounds.end);
+                      }
+                    }}
+                    className="border border-rule bg-paper px-2 py-1.5 font-mono text-xs text-ink focus:border-ink focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={() => {
+                      const bounds = monthBounds(customMonth);
+                      if (bounds) handleBuildCustomDates(bounds.start, bounds.end);
+                    }}
+                    className="border border-ink bg-crimson px-3 py-1.5 font-sans text-xs font-semibold text-white hover:bg-crimson/90 disabled:opacity-50"
+                  >
+                    Fetch Month
+                  </button>
+                </div>
+              </div>
+
+              {/* Option C: Exact From / To dates */}
+              <div className="space-y-1.5">
+                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                  Exact Date Range
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="border border-rule bg-paper px-2 py-1.5 font-mono text-[11px] text-ink focus:border-ink focus:outline-none"
+                  />
+                  <span className="font-mono text-muted">→</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="border border-rule bg-paper px-2 py-1.5 font-mono text-[11px] text-ink focus:border-ink focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={() => handleBuildCustomDates(customStart, customEnd)}
+                    className="border border-ink bg-ink px-3 py-1.5 font-sans text-xs font-semibold text-paper hover:bg-ink/90 disabled:opacity-50"
+                  >
+                    Go
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p className="mt-2.5 border-t border-rule pt-2 font-serif text-[12.5px] text-muted">
+              Historical ranges use <strong>Google News RSS date-search</strong>, chunked{" "}
+              <strong>Hacker News Algolia</strong>, <strong>arXiv</strong>, and archive-bearing lab
+              feeds. Rolling RSS feeds and GDELT DOC 2.0 (~last 90 days) are marked honestly in
+              Source Health when outside their range.
+            </p>
+          </div>
+        )}
 
         {/* Status / Working / Error notices */}
         {working && (
@@ -662,6 +853,7 @@ export function App() {
                             editMode={editMode}
                             index={0}
                             totalInSection={stories.length}
+                            onOpenReader={setReaderStory}
                             onPin={handlePin}
                             onHide={handleHide}
                             onMove={(s, d) => handleMove(sectionName, 0, d)}
@@ -680,6 +872,7 @@ export function App() {
                                 editMode={editMode}
                                 index={i + 1}
                                 totalInSection={stories.length}
+                                onOpenReader={setReaderStory}
                                 onPin={handlePin}
                                 onHide={handleHide}
                                 onMove={(s, d) => handleMove(sectionName, i + 1, d)}
@@ -702,6 +895,7 @@ export function App() {
                                 editMode={editMode}
                                 index={i + 4}
                                 totalInSection={stories.length}
+                                onOpenReader={setReaderStory}
                                 onPin={handlePin}
                                 onHide={handleHide}
                                 onMove={(s, d) => handleMove(sectionName, i + 4, d)}
@@ -735,6 +929,7 @@ export function App() {
                             editMode={editMode}
                             index={idx}
                             totalInSection={stories.length}
+                            onOpenReader={setReaderStory}
                             onPin={handlePin}
                             onHide={handleHide}
                             onMove={(_s, d) => handleMove(sectionName, idx, d)}
@@ -786,6 +981,10 @@ export function App() {
         </footer>
       </div>
 
+      <ReaderDrawer
+        story={readerStory}
+        onClose={() => setReaderStory(null)}
+      />
       <SourceHealthDrawer
         open={healthOpen}
         onClose={() => setHealthOpen(false)}
