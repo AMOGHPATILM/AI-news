@@ -24,15 +24,18 @@ from backend.pipeline.normalize import (
 )
 
 # High-signal AI queries executed against HN Algolia for full 7/30/60-day coverage.
+# Note: Algolia treats uppercase "OR" literally in free-text `query`, so use separate terms.
 HN_QUERIES: tuple[str, ...] = (
-    "OpenAI OR ChatGPT",
-    "Anthropic OR Claude",
-    "Gemini OR DeepMind",
-    "LLM OR \"language model\"",
-    "Mistral OR DeepSeek OR Llama OR Qwen",
-    "NVIDIA AI OR \"AI chips\"",
-    "\"AI regulation\" OR \"AI Act\" OR \"AI policy\" OR \"AI safety\"",
-    "\"AI agent\" OR \"AI coding\" OR \"artificial intelligence\"",
+    "OpenAI",
+    "Anthropic",
+    "Claude",
+    "Gemini",
+    "DeepMind",
+    "LLM",
+    "Mistral",
+    "DeepSeek",
+    "Nvidia",
+    "AI",
 )
 
 

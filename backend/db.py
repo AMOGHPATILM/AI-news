@@ -377,25 +377,48 @@ def get_source_health_snapshot(
             ],
         }
 
-    logs = conn.execute(
-        """
-        SELECT l.*, s.name, s.url, s.source_type, s.category, s.quality_tier,
-               s.supports_date_search, s.notes
-        FROM fetch_source_logs l
-        JOIN sources s ON s.id = l.source_id
-        WHERE l.run_id = ?
-        ORDER BY
-            CASE l.status
-                WHEN 'failed' THEN 1
-                WHEN 'rate_limited' THEN 2
-                WHEN 'partial' THEN 3
-                ELSE 4
-            END,
-            s.quality_tier DESC,
-            s.name ASC
-        """,
-        (row["id"],),
-    ).fetchall()
+    if run_id is None:
+        logs = conn.execute(
+            """
+            SELECT l.*, s.name, s.url, s.source_type, s.category, s.quality_tier,
+                   s.supports_date_search, s.notes
+            FROM sources s
+            JOIN fetch_source_logs l ON l.id = (
+                SELECT id FROM fetch_source_logs
+                WHERE source_id = s.id
+                ORDER BY id DESC LIMIT 1
+            )
+            ORDER BY
+                CASE l.status
+                    WHEN 'failed' THEN 1
+                    WHEN 'rate_limited' THEN 2
+                    WHEN 'partial' THEN 3
+                    ELSE 4
+                END,
+                s.quality_tier DESC,
+                s.name ASC
+            """
+        ).fetchall()
+    else:
+        logs = conn.execute(
+            """
+            SELECT l.*, s.name, s.url, s.source_type, s.category, s.quality_tier,
+                   s.supports_date_search, s.notes
+            FROM fetch_source_logs l
+            JOIN sources s ON s.id = l.source_id
+            WHERE l.run_id = ?
+            ORDER BY
+                CASE l.status
+                    WHEN 'failed' THEN 1
+                    WHEN 'rate_limited' THEN 2
+                    WHEN 'partial' THEN 3
+                    ELSE 4
+                END,
+                s.quality_tier DESC,
+                s.name ASC
+            """,
+            (run_id,),
+        ).fetchall()
 
     db_stats_rows = conn.execute(
         """

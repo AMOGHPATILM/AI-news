@@ -11,6 +11,11 @@ from backend.config import get_settings
 
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
 WHITESPACE_RE = re.compile(r"\s+")
+BARE_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+IMAGE_CAPTION_RE = re.compile(
+    r"(?:logo on a .+ background|abstract 3d digital art|hero image|illustration showing|photo credit)",
+    re.IGNORECASE,
+)
 
 
 def _ensure_period(text: str) -> str:
@@ -32,11 +37,17 @@ def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) 
             continue
         if raw.startswith(("Discussion on Hacker News", "International report indexed by GDELT")):
             continue
+        raw = WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw)).strip(" .:-")
+        if not raw or len(raw) < 25:
+            continue
         candidates.append(raw)
 
-    if candidates:
-        best = candidates[0]
-        parts = [p.strip() for p in SENTENCE_SPLIT_RE.split(best) if len(p.strip()) >= 25]
+    for best in candidates:
+        parts = [
+            p.strip()
+            for p in SENTENCE_SPLIT_RE.split(best)
+            if len(p.strip()) >= 25 and not IMAGE_CAPTION_RE.search(p)
+        ]
         selected: list[str] = []
         total_chars = 0
         for p in parts:
@@ -53,8 +64,10 @@ def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) 
 
     # Fallback for metadata-only entries (GDELT/HN link stubs): stay 100% factual, zero fabrication.
     raw_primary = WHITESPACE_RE.sub(" ", (primary.get("raw_summary") or "").strip())
-    if raw_primary:
-        return f"{_ensure_period(raw_primary)} {_provenance_sentence(articles, primary)}".strip()
+    if raw_primary and not IMAGE_CAPTION_RE.search(raw_primary) and not raw_primary.startswith("http"):
+        cleaned = WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw_primary)).strip()
+        if cleaned:
+            return f"{_ensure_period(cleaned)} {_provenance_sentence(articles, primary)}".strip()
     return _provenance_sentence(articles, primary)
 
 
