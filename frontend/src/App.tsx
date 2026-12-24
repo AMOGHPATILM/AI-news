@@ -567,16 +567,16 @@ export function App() {
                 </div>
               </div>
 
-              {/* Option B: Month / Year shortcut (e.g. Jan 2026) */}
+              {/* Option B: Pick any Month / Year */}
               <div className="space-y-1.5">
                 <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
-                  Pick a Month (e.g. Jan 2026)
+                  Pick Any Month &amp; Year
                 </label>
                 <div className="flex gap-1.5">
                   <input
                     type="month"
                     value={customMonth}
-                    max="2026-12"
+                    max={new Date().toISOString().slice(0, 7)}
                     onChange={(e) => {
                       const val = e.target.value;
                       setCustomMonth(val);
@@ -597,8 +597,42 @@ export function App() {
                     }}
                     className="border border-ink bg-crimson px-3 py-1.5 font-sans text-xs font-semibold text-white hover:bg-crimson/90 disabled:opacity-50"
                   >
-                    Fetch Month
+                    Fetch {customMonth}
                   </button>
+                </div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {[
+                    ["01", "Jan"], ["02", "Feb"], ["03", "Mar"], ["04", "Apr"],
+                    ["05", "May"], ["06", "Jun"], ["07", "Jul"], ["08", "Aug"],
+                    ["09", "Sep"], ["10", "Oct"], ["11", "Nov"], ["12", "Dec"],
+                  ].map(([mm, lbl]) => {
+                    const ym = `${new Date().getFullYear()}-${mm}`;
+                    const active = customMonth === ym;
+                    return (
+                      <button
+                        key={ym}
+                        type="button"
+                        disabled={!!working}
+                        onClick={() => {
+                          setCustomMonth(ym);
+                          const bounds = monthBounds(ym);
+                          if (bounds) {
+                            setCustomStart(bounds.start);
+                            setCustomEnd(bounds.end);
+                            handleBuildCustomDates(bounds.start, bounds.end);
+                          }
+                        }}
+                        className={[
+                          "border px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:opacity-50",
+                          active
+                            ? "border-crimson bg-crimson text-white"
+                            : "border-rule bg-paper text-ink-soft hover:border-ink",
+                        ].join(" ")}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
