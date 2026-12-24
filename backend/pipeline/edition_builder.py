@@ -57,16 +57,23 @@ async def build_edition(
         else f"r{resolved_days}"
     )
 
+    from backend.pipeline.normalize import is_ai_relevant
+
     with connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT * FROM articles
-            WHERE published_at >= ? AND published_at <= ?
-            ORDER BY published_at DESC
+            SELECT a.*, s.category AS source_category FROM articles a
+            LEFT JOIN sources s ON s.id = a.source_id
+            WHERE a.published_at >= ? AND a.published_at <= ?
+            ORDER BY a.published_at DESC
             """,
             (ws_iso, we_iso),
         ).fetchall()
-        articles = [dict(r) for r in rows]
+        articles = [
+            dict(r) for r in rows
+            if r["source_category"] != "engineering_blog"
+            or is_ai_relevant(r["title"] or "", r["raw_summary"] or "")
+        ]
 
         health = get_source_health_snapshot(conn, run_id=fetch_run_id)
         if fetch_run_id is None and health.get("run"):

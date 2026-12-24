@@ -10,21 +10,24 @@ import {
   X,
 } from "lucide-react";
 import { fetchArticleReader, fetchClusterReader } from "../api";
-import type { ReaderPayload, Story } from "../types";
+import type { CompanyBlogPost, ReaderPayload, Story } from "../types";
 
 interface ReaderDrawerProps {
   story: Story | null;
+  article?: CompanyBlogPost | null;
   onClose: () => void;
 }
 
-export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) => {
+export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, article, onClose }) => {
   const [payload, setPayload] = useState<ReaderPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeArticleId, setActiveArticleId] = useState<number | null>(null);
 
+  const isOpen = Boolean(story || article);
+
   useEffect(() => {
-    if (!story) {
+    if (!story && !article) {
       setPayload(null);
       setActiveArticleId(null);
       setError(null);
@@ -35,7 +38,9 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
       try {
         setLoading(true);
         setError(null);
-        const data = await fetchClusterReader(story.cluster_id, false);
+        const data = story
+          ? await fetchClusterReader(story.cluster_id, false)
+          : await fetchArticleReader(article!.id, undefined, false);
         if (!cancelled) {
           setPayload(data);
           setActiveArticleId(data.article_id);
@@ -49,25 +54,31 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
     return () => {
       cancelled = true;
     };
-  }, [story]);
+  }, [story, article]);
 
   useEffect(() => {
-    if (!story) return;
+    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [story, onClose]);
+  }, [isOpen, onClose]);
 
-  if (!story) return null;
+  if (!isOpen) return null;
+
+  const fallbackTitle = story ? story.headline : article!.title;
+  const fallbackDate = story ? story.primary_date : article!.published_at;
+  const fallbackRegion = story ? story.region : article!.company;
+  const fallbackUrl = story ? story.sources[0]?.url || "#" : article!.url;
+  const fallbackSourceName = story ? story.sources[0]?.source_name : article!.source_name;
 
   const loadArticle = async (articleId: number, refresh = false) => {
     try {
       setLoading(true);
       setError(null);
       setActiveArticleId(articleId);
-      const data = await fetchArticleReader(articleId, story.cluster_id, refresh);
+      const data = await fetchArticleReader(articleId, story?.cluster_id, refresh);
       setPayload(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load selected source");
@@ -94,7 +105,7 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
               <span className="inline-flex items-center gap-1 font-semibold">
                 <BookOpen className="h-3 w-3" /> In-App Reader
               </span>
-              <span className="text-muted">· {story.region}</span>
+              <span className="text-muted">· {fallbackRegion}</span>
               {payload?.read_minutes ? (
                 <span className="inline-flex items-center gap-1 text-muted">
                   · <Clock className="h-2.5 w-2.5" /> {payload.read_minutes} min read
@@ -105,15 +116,15 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
               )}
             </div>
             <h2 className="mt-1 font-display text-xl sm:text-2xl font-bold leading-snug text-ink">
-              {payload?.title || story.headline}
+              {payload?.title || fallbackTitle}
             </h2>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-muted">
               <span>
                 {payload
                   ? displayLabel(payload.source_id, payload.source_name, payload.source_domain)
-                  : story.sources[0]?.source_name}
+                  : fallbackSourceName}
               </span>
-              <span>· {(payload?.published_at || story.primary_date).slice(0, 10)}</span>
+              <span>· {(payload?.published_at || fallbackDate).slice(0, 10)}</span>
               {payload?.author && <span>· By {payload.author}</span>}
             </div>
           </div>
@@ -131,28 +142,34 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
         {/* Source Switcher + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-paper px-5 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(payload?.alternate_sources?.length
-              ? payload.alternate_sources
-              : story.sources
-            ).map((src) => {
-              const active = activeArticleId === src.id;
-              return (
-                <button
-                  key={src.id}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => loadArticle(src.id, false)}
-                  className={[
-                    "border px-2 py-1 font-mono text-[10px] transition-colors",
-                    active
-                      ? "border-ink bg-ink text-paper"
-                      : "border-rule bg-card text-ink-soft hover:border-ink",
-                  ].join(" ")}
-                >
-                  {displayLabel(src.source_id, src.source_name, src.source_domain)}
-                </button>
-              );
-            })}
+            {story
+              ? (payload?.alternate_sources?.length
+                  ? payload.alternate_sources
+                  : story.sources
+                ).map((src) => {
+                  const active = activeArticleId === src.id;
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => loadArticle(src.id, false)}
+                      className={[
+                        "border px-2 py-1 font-mono text-[10px] transition-colors",
+                        active
+                          ? "border-ink bg-ink text-paper"
+                          : "border-rule bg-card text-ink-soft hover:border-ink",
+                      ].join(" ")}
+                    >
+                      {displayLabel(src.source_id, src.source_name, src.source_domain)}
+                    </button>
+                  );
+                })
+              : (
+                <span className="border border-ink bg-ink px-2 py-1 font-mono text-[10px] text-paper">
+                  {article!.company} · Official Blog
+                </span>
+              )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -169,7 +186,7 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({ story, onClose }) =>
               </button>
             )}
             <a
-              href={payload?.url || story.sources[0]?.url || "#"}
+              href={payload?.url || fallbackUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 border border-ink bg-crimson px-2.5 py-1 font-sans text-[11px] font-semibold text-white hover:bg-crimson/90"

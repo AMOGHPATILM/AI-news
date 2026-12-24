@@ -200,3 +200,34 @@ export interface ReaderPayload {
   };
   alternate_sources: ReaderAlternateSource[];
 }
+
+export interface CompanyBlogSummary {
+  company: string;
+  source_ids: string[];
+  category: string;
+  count: number;
+  latest_date: string | null;
+  url: string;
+}
+
+export interface CompanyBlogPost {
+  id: number;
+  source_id: string;
+  source_name: string;
+  source_domain: string;
+  company: string;
+  url: string;
+  title: string;
+  raw_summary: string;
+  author: string;
+  published_at: string;
+  region: string;
+  hn_points: number;
+  reader_status: string | null;
+}
+
+export interface CompanyBlogsResponse {
+  companies: CompanyBlogSummary[];
+  posts: CompanyBlogPost[];
+  total_posts: number;
+}

@@ -1,4 +1,10 @@
-import type { EditionDetail, EditionSummary, ReaderPayload, SectionName } from "./types";
+import type {
+  CompanyBlogsResponse,
+  EditionDetail,
+  EditionSummary,
+  ReaderPayload,
+  SectionName,
+} from "./types";
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
@@ -54,6 +60,22 @@ export function fetchArticleReader(
   const q = new URLSearchParams({ refresh: String(refresh) });
   if (clusterId !== undefined) q.set("cluster_id", String(clusterId));
   return jsonRequest(`/api/articles/${articleId}/reader?${q.toString()}`);
+}
+
+export function fetchCompanyBlogs(params: {
+  company?: string;
+  q?: string;
+  limit?: number;
+} = {}): Promise<CompanyBlogsResponse> {
+  const sp = new URLSearchParams();
+  if (params.company) sp.set("company", params.company);
+  if (params.q) sp.set("q", params.q);
+  if (params.limit) sp.set("limit", String(params.limit));
+  return jsonRequest(`/api/blogs?${sp.toString()}`);
+}
+
+export function refreshCompanyBlogs(): Promise<{ blogs: CompanyBlogsResponse }> {
+  return jsonRequest("/api/blogs/refresh", { method: "POST" });
 }
 
 export function updateEditionItem(

@@ -90,6 +90,120 @@ async def api_article_reader(
         raise HTTPException(status_code=404, detail="Article not found")
 
 
+COMPANY_NAME_MAP: dict[str, str] = {
+    "openai_news": "OpenAI",
+    "anthropic_news_mirror": "Anthropic",
+    "google_deepmind": "Google DeepMind",
+    "google_ai_blog": "Google AI",
+    "google_research": "Google Research",
+    "huggingface_blog": "Hugging Face",
+    "microsoft_research": "Microsoft",
+    "nvidia_blog": "NVIDIA",
+    "nvidia_dev_blog": "NVIDIA",
+    "aws_ml_blog": "AWS",
+    "mistral_news_mirror": "Mistral AI",
+    "xai_news_mirror": "xAI",
+    "cloudflare_blog": "Cloudflare",
+    "github_blog": "GitHub",
+    "engineering_meta": "Meta",
+    "netflix_techblog": "Netflix",
+    "stripe_blog": "Stripe",
+    "vercel_blog": "Vercel",
+}
+
+
+@app.get("/api/blogs")
+def api_company_blogs(
+    company: str = Query(default=""),
+    q: str = Query(default=""),
+    limit: int = Query(default=120, ge=1, le=500),
+) -> dict:
+    blog_sources = [s for s in SOURCES if s.category in ("official_lab", "engineering_blog")]
+    blog_ids = [s.id for s in blog_sources]
+    placeholders = ",".join("?" for _ in blog_ids)
+
+    with connect() as conn:
+        stats_rows = conn.execute(
+            f"""
+            SELECT source_id, COUNT(*) AS cnt, MAX(published_at) AS latest_dt
+            FROM articles
+            WHERE source_id IN ({placeholders})
+            GROUP BY source_id
+            """,
+            blog_ids,
+        ).fetchall()
+        stats = {r["source_id"]: r for r in stats_rows}
+
+        by_company: dict[str, dict] = {}
+        for s in blog_sources:
+            comp = COMPANY_NAME_MAP.get(s.id, s.extra.get("company") or s.name)
+            st = stats.get(s.id)
+            cnt = int(st["cnt"]) if st else 0
+            latest = st["latest_dt"] if st else None
+            if comp not in by_company:
+                by_company[comp] = {
+                    "company": comp,
+                    "source_ids": [s.id],
+                    "category": s.category,
+                    "count": cnt,
+                    "latest_date": latest,
+                    "url": s.url,
+                }
+            else:
+                by_company[comp]["source_ids"].append(s.id)
+                by_company[comp]["count"] += cnt
+                if latest and (not by_company[comp]["latest_date"] or latest > by_company[comp]["latest_date"]):
+                    by_company[comp]["latest_date"] = latest
+
+        sql = f"""
+            SELECT a.id, a.source_id, a.source_name, a.source_domain, a.url, a.title,
+                   a.raw_summary, a.author, a.published_at, a.region, a.hn_points,
+                   (SELECT status FROM article_reader_cache rc WHERE rc.article_id = a.id) AS reader_status
+            FROM articles a
+            WHERE a.source_id IN ({placeholders})
+        """
+        params: list = list(blog_ids)
+        if company.strip():
+            matching_ids = [
+                sid for sid in blog_ids
+                if COMPANY_NAME_MAP.get(sid, "").lower() == company.strip().lower()
+            ]
+            if not matching_ids:
+                return {"companies": sorted(by_company.values(), key=lambda x: (-x["count"], x["company"])), "posts": [], "total_matching": 0}
+            mp = ",".join("?" for _ in matching_ids)
+            sql += f" AND a.source_id IN ({mp})"
+            params.extend(matching_ids)
+        if q.strip():
+            like = f"%{q.strip()}%"
+            sql += " AND (a.title LIKE ? OR a.raw_summary LIKE ? OR a.source_name LIKE ?)"
+            params.extend([like, like, like])
+
+        sql += " ORDER BY a.published_at DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
+
+    posts = [
+        {
+            **dict(r),
+            "company": COMPANY_NAME_MAP.get(r["source_id"], r["source_name"]),
+        }
+        for r in rows
+    ]
+    companies_list = sorted(by_company.values(), key=lambda x: (-x["count"], x["company"]))
+    return {
+        "companies": companies_list,
+        "posts": posts,
+        "total_posts": sum(c["count"] for c in companies_list),
+    }
+
+
+@app.post("/api/blogs/refresh")
+async def api_refresh_company_blogs() -> dict:
+    blog_ids = {s.id for s in SOURCES if s.category in ("official_lab", "engineering_blog")}
+    snap = await run_ingestion(range_days=365, include_source_ids=blog_ids, skip_gdelt=True)
+    return {"health": snap, "blogs": api_company_blogs(company="", q="", limit=150)}
+
+
 @app.get("/api/clusters/{cluster_id}/reader")
 async def api_cluster_reader(
     cluster_id: int,

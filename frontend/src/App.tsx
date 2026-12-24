@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Building2,
   Calendar,
   CheckCircle2,
   Download,
@@ -22,11 +23,13 @@ import {
   updateEditionItem,
 } from "./api";
 import { ArchiveDrawer } from "./components/ArchiveDrawer";
+import { CompanyBlogsSection } from "./components/CompanyBlogsSection";
 import { ReaderDrawer } from "./components/ReaderDrawer";
 import { SourceHealthDrawer } from "./components/SourceHealthDrawer";
 import { StoryCard } from "./components/StoryCard";
 import {
   SECTION_ORDER,
+  type CompanyBlogPost,
   type EditionDetail,
   type EditionSummary,
   type SectionName,
@@ -61,7 +64,9 @@ export function App() {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [regionFilter, setRegionFilter] = useState<string>("All");
+  const [activeTab, setActiveTab] = useState<"digest" | "blogs">("digest");
   const [readerStory, setReaderStory] = useState<Story | null>(null);
+  const [readerArticle, setReaderArticle] = useState<CompanyBlogPost | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customDays, setCustomDays] = useState<string>("120");
   const [customMonth, setCustomMonth] = useState<string>("2026-01");
@@ -428,7 +433,21 @@ export function App() {
                 <span className="sm:hidden">Fetch</span>
               </button>
 
-              {edition && (
+              <button
+                type="button"
+                onClick={() => setActiveTab((t) => (t === "blogs" ? "digest" : "blogs"))}
+                className={[
+                  "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
+                  activeTab === "blogs"
+                    ? "border-crimson bg-crimson text-white"
+                    : "border-rule bg-card text-ink hover:border-crimson hover:text-crimson",
+                ].join(" ")}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                <span>Company Blogs</span>
+              </button>
+
+              {edition && activeTab === "digest" && (
                 <button
                   type="button"
                   onClick={() => setEditMode((v) => !v)}
@@ -525,6 +544,7 @@ export function App() {
                   <a
                     key={sec}
                     href={`#section-${sec.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                    onClick={() => setActiveTab("digest")}
                     className="shrink-0 hover:text-crimson transition-colors"
                   >
                     {sec}{" "}
@@ -534,6 +554,16 @@ export function App() {
                   </a>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setActiveTab("blogs")}
+                className={[
+                  "shrink-0 uppercase tracking-[0.09em] transition-colors hover:text-crimson",
+                  activeTab === "blogs" ? "text-crimson underline underline-offset-4" : "",
+                ].join(" ")}
+              >
+                Company Blogs
+              </button>
             </nav>
           )}
         </div>
@@ -789,7 +819,14 @@ export function App() {
         )}
 
         {/* Main Content */}
-        {loading ? (
+        {activeTab === "blogs" ? (
+          <CompanyBlogsSection
+            onOpenPost={(post) => {
+              setReaderStory(null);
+              setReaderArticle(post);
+            }}
+          />
+        ) : loading ? (
           <div className="py-24 text-center font-serif text-lg text-muted">
             Loading The AI Times…
           </div>
@@ -1017,7 +1054,11 @@ export function App() {
 
       <ReaderDrawer
         story={readerStory}
-        onClose={() => setReaderStory(null)}
+        article={readerArticle}
+        onClose={() => {
+          setReaderStory(null);
+          setReaderArticle(null);
+        }}
       />
       <SourceHealthDrawer
         open={healthOpen}
