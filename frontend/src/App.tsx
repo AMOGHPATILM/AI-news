@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  BookOpen,
   Building2,
   Calendar,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
 } from "./api";
 import { ArchiveDrawer } from "./components/ArchiveDrawer";
 import { CompanyBlogsSection } from "./components/CompanyBlogsSection";
+import { MagazineView } from "./components/MagazineView";
 import { ReaderDrawer } from "./components/ReaderDrawer";
 import { SourceHealthDrawer } from "./components/SourceHealthDrawer";
 import { StoryCard } from "./components/StoryCard";
@@ -64,7 +66,7 @@ export function App() {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [regionFilter, setRegionFilter] = useState<string>("All");
-  const [activeTab, setActiveTab] = useState<"digest" | "blogs">("digest");
+  const [activeTab, setActiveTab] = useState<"digest" | "blogs" | "magazine">("digest");
   const [readerStory, setReaderStory] = useState<Story | null>(null);
   const [readerArticle, setReaderArticle] = useState<CompanyBlogPost | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
@@ -447,6 +449,20 @@ export function App() {
                 <span>Company Blogs</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setActiveTab((t) => (t === "magazine" ? "digest" : "magazine"))}
+                className={[
+                  "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
+                  activeTab === "magazine"
+                    ? "border-ink bg-ink text-paper"
+                    : "border-rule bg-card text-ink hover:border-ink",
+                ].join(" ")}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Magazine</span>
+              </button>
+
               {edition && activeTab === "digest" && (
                 <button
                   type="button"
@@ -563,6 +579,16 @@ export function App() {
                 ].join(" ")}
               >
                 Company Blogs
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("magazine")}
+                className={[
+                  "shrink-0 uppercase tracking-[0.09em] transition-colors hover:text-crimson",
+                  activeTab === "magazine" ? "text-ink underline underline-offset-4" : "",
+                ].join(" ")}
+              >
+                Monthly Magazine
               </button>
             </nav>
           )}
@@ -734,7 +760,7 @@ export function App() {
         )}
 
         {/* Source Gaps Banner */}
-        {edition && healthSummary && issueCount > 0 && (
+        {activeTab === "digest" && edition && healthSummary && issueCount > 0 && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border border-ochre/40 bg-ochre/5 px-4 py-2.5 text-xs text-ink-soft">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-ochre" />
@@ -759,7 +785,7 @@ export function App() {
         )}
 
         {/* Edit desk helper bar */}
-        {editMode && edition && (
+        {activeTab === "digest" && editMode && edition && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border border-dashed border-crimson bg-card px-4 py-2.5 font-sans text-xs text-ink-soft">
             <span>
               <strong className="text-crimson">Edit Desk active:</strong> Pin stories to top,
@@ -779,7 +805,7 @@ export function App() {
         )}
 
         {/* Hidden Stories Tray */}
-        {edition && hiddenOpen && edition.hidden_stories.length > 0 && (
+        {activeTab === "digest" && edition && hiddenOpen && edition.hidden_stories.length > 0 && (
           <section className="mt-4 border border-rule bg-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-muted">
@@ -819,7 +845,14 @@ export function App() {
         )}
 
         {/* Main Content */}
-        {activeTab === "blogs" ? (
+        {activeTab === "magazine" ? (
+          <MagazineView
+            onOpenArticle={(post) => {
+              setReaderStory(null);
+              setReaderArticle(post);
+            }}
+          />
+        ) : activeTab === "blogs" ? (
           <CompanyBlogsSection
             onOpenPost={(post) => {
               setReaderStory(null);

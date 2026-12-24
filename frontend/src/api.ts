@@ -2,6 +2,8 @@ import type {
   CompanyBlogsResponse,
   EditionDetail,
   EditionSummary,
+  MagazineIssue,
+  MagazineMonthOption,
   ReaderPayload,
   SectionName,
 } from "./types";
@@ -76,6 +78,17 @@ export function fetchCompanyBlogs(params: {
 
 export function refreshCompanyBlogs(): Promise<{ blogs: CompanyBlogsResponse }> {
   return jsonRequest("/api/blogs/refresh", { method: "POST" });
+}
+
+export function fetchMagazineMonths(): Promise<{ months: MagazineMonthOption[] }> {
+  return jsonRequest("/api/magazine/months");
+}
+
+export function fetchMagazineIssue(
+  yearMonth: string,
+  refresh = false
+): Promise<MagazineIssue> {
+  return jsonRequest(`/api/magazine/${encodeURIComponent(yearMonth)}?refresh=${refresh}`);
 }
 
 export function updateEditionItem(

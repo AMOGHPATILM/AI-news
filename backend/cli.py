@@ -16,9 +16,11 @@ from bs4 import BeautifulSoup
 
 from backend.config import SECTIONS, USER_AGENT
 from backend.db import init_db
+from backend.export.magazine_renderer import render_magazine_html, render_magazine_pdf
 from backend.export.renderer import render_edition_html, render_edition_pdf
 from backend.ingest.runner import run_ingestion
 from backend.pipeline.edition_builder import build_edition, get_edition_detail
+from backend.pipeline.magazine import build_magazine_issue
 from backend.pipeline.normalize import parse_datetime_utc
 
 META_DATE_SELECTORS = [
@@ -153,6 +155,27 @@ async def cmd_verify(args: argparse.Namespace) -> None:
     print(f"\nSummary: {ok_links}/{len(sample)} live links reachable (2xx/3xx), {in_window}/{len(sample)} dates within window, {date_matched}/{date_checked} page dates matched within ±2 days.")
 
 
+async def cmd_magazine(args: argparse.Namespace) -> None:
+    issue = await build_magazine_issue(year_month=args.month, allow_llm=not args.no_llm)
+    print(f"Magazine Issue: The AI Times — {issue['month_label']} ({issue['issue_label']})")
+    st = issue["stats"]
+    print(f"  Articles={st['total_articles']} Clusters={st['unique_clusters']} Curated={st['curated_stories']} Sources={st['sources_with_data']}/{st['sources_total']}")
+    print(f"  Top Defining={len(issue['defining_stories'])} Blogs={len(issue['company_blogs'])} Timeline={len(issue['timeline'])}")
+    if args.export_dir:
+        out = Path(args.export_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        html_path = out / f"magazine-{args.month}.html"
+        html_path.write_text(render_magazine_html(issue), encoding="utf-8")
+        print(f"Exported HTML: {html_path} ({html_path.stat().st_size} bytes)")
+        try:
+            pdf_bytes = render_magazine_pdf(issue)
+            pdf_path = out / f"magazine-{args.month}.pdf"
+            pdf_path.write_bytes(pdf_bytes)
+            print(f"Exported PDF:  {pdf_path} ({len(pdf_bytes)} bytes)")
+        except Exception as exc:
+            print(f"PDF export skipped/failed: {exc}")
+
+
 def main(argv: list[str] | None = None) -> None:
     init_db()
     parser = argparse.ArgumentParser(description="The AI Times CLI")
@@ -175,6 +198,11 @@ def main(argv: list[str] | None = None) -> None:
     p_verify.add_argument("--edition-id", type=int, required=True)
     p_verify.add_argument("--sample", type=int, default=16)
 
+    p_mag = sub.add_parser("magazine", help="Build and optionally export a Monthly Magazine issue")
+    p_mag.add_argument("--month", type=str, required=True, help="Target month in YYYY-MM format")
+    p_mag.add_argument("--no-llm", action="store_true")
+    p_mag.add_argument("--export-dir", type=str, default="exports")
+
     args = parser.parse_args(argv)
     if args.cmd == "fetch":
         asyncio.run(cmd_fetch(args))
@@ -182,6 +210,8 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(cmd_build(args))
     elif args.cmd == "verify":
         asyncio.run(cmd_verify(args))
+    elif args.cmd == "magazine":
+        asyncio.run(cmd_magazine(args))
 
 
 if __name__ == "__main__":

@@ -231,3 +231,90 @@ export interface CompanyBlogsResponse {
   posts: CompanyBlogPost[];
   total_posts: number;
 }
+
+export interface MagazineMonthOption {
+  year_month: string;
+  label: string;
+  issue_label: string;
+  article_count: number;
+}
+
+export interface MagazineStory {
+  article_id: number;
+  cluster_key: string;
+  headline: string;
+  summary: string;
+  summary_method: string;
+  date: string;
+  region: string;
+  section: string;
+  total_score: number;
+  domain_count: number;
+  hn_points: number;
+  primary_url: string;
+  sources: {
+    article_id: number;
+    source_id: string;
+    label: string;
+    url: string;
+    published_at: string;
+    hn_discussion_url?: string | null;
+  }[];
+}
+
+export interface MagazineBlogItem {
+  article_id: number;
+  company: string;
+  source_name: string;
+  title: string;
+  summary: string;
+  date: string;
+  url: string;
+  hn_points: number;
+}
+
+export interface MagazineTimelineItem {
+  article_id: number;
+  date: string;
+  headline: string;
+  section: string;
+  region: string;
+  url: string;
+  hn_points: number;
+}
+
+export interface MagazineIssue {
+  year_month: string;
+  month_label: string;
+  issue_label: string;
+  window_start: string;
+  window_end: string;
+  is_current_month: boolean;
+  generated_at: string;
+  stats: {
+    total_articles: number;
+    unique_clusters: number;
+    unique_domains: number;
+    sources_with_data: number;
+    sources_total: number;
+    official_lab_posts: number;
+    engineering_blog_posts: number;
+    curated_stories: number;
+  };
+  region_breakdown: { region: string; count: number; pct: number }[];
+  top_companies: { company: string; mentions: number }[];
+  defining_stories: MagazineStory[];
+  chapters: Record<string, MagazineStory[]>;
+  company_blogs: MagazineBlogItem[];
+  timeline: MagazineTimelineItem[];
+  source_coverage: {
+    id: string;
+    name: string;
+    category: string;
+    count: number;
+    oldest_in_month: string | null;
+    status: "covered" | "gap";
+    note: string;
+  }[];
+  available_months: MagazineMonthOption[];
+}

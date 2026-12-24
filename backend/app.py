@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -13,12 +14,21 @@ from pydantic import BaseModel, Field
 
 from backend.config import BASE_DIR, SECTIONS, SOURCES, get_settings
 from backend.db import connect, get_source_health_snapshot, init_db, utc_now_iso
+from backend.export.magazine_renderer import render_magazine_html, render_magazine_pdf
 from backend.export.renderer import render_edition_html, render_edition_pdf
 from backend.ingest.runner import resolve_window, run_ingestion
 from backend.pipeline.edition_builder import build_edition, get_edition_detail
+from backend.pipeline.magazine import build_magazine_issue, list_available_months, parse_year_month
 from backend.reader import get_article_reader
 
-app = FastAPI(title="The AI Times API", version="1.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="The AI Times API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,11 +37,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def _startup() -> None:
-    init_db()
 
 
 class BuildEditionRequest(BaseModel):
@@ -65,11 +70,23 @@ def api_health() -> dict:
         edition_count = int(conn.execute("SELECT COUNT(*) AS c FROM editions").fetchone()["c"])
     return {
         "status": "ok",
+        "version": "2.0.0",
         "articles_stored": article_count,
         "editions_stored": edition_count,
         "sources_configured": len(SOURCES),
         "summary_provider": settings.summary_provider,
     }
+
+
+@app.get("/api/ready")
+def api_ready() -> dict:
+    """Readiness probe verifying SQLite database connectivity."""
+    try:
+        with connect() as conn:
+            conn.execute("SELECT 1").fetchone()
+        return {"ready": True}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database not ready: {exc}")
 
 
 @app.get("/api/sources/health")
@@ -202,6 +219,67 @@ async def api_refresh_company_blogs() -> dict:
     blog_ids = {s.id for s in SOURCES if s.category in ("official_lab", "engineering_blog")}
     snap = await run_ingestion(range_days=365, include_source_ids=blog_ids, skip_gdelt=True)
     return {"health": snap, "blogs": api_company_blogs(company="", q="", limit=150)}
+
+
+@app.get("/api/magazine/months")
+def api_magazine_months() -> dict:
+    return {"months": list_available_months()}
+
+
+async def _ensure_magazine(year_month: str, refresh: bool = False) -> dict:
+    try:
+        _, _, ws, we = parse_year_month(year_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    with connect() as conn:
+        cnt = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM articles WHERE published_at >= ? AND published_at <= ?",
+                (ws.replace(microsecond=0).isoformat(), we.replace(microsecond=0).isoformat()),
+            ).fetchone()["c"]
+        )
+    if refresh or cnt == 0:
+        await run_ingestion(
+            start_date=ws.date().isoformat(),
+            end_date=we.date().isoformat(),
+            skip_gdelt=True,
+        )
+    return await build_magazine_issue(year_month, allow_llm=True)
+
+
+@app.get("/api/magazine/{year_month}")
+async def api_get_magazine(
+    year_month: str,
+    refresh: bool = Query(default=False),
+) -> dict:
+    return await _ensure_magazine(year_month, refresh=refresh)
+
+
+@app.get("/api/magazine/{year_month}/export/html")
+async def api_export_magazine_html(year_month: str) -> HTMLResponse:
+    mag = await _ensure_magazine(year_month, refresh=False)
+    html = render_magazine_html(mag)
+    filename = f"the-ai-times-magazine-{year_month}.html"
+    return HTMLResponse(
+        content=html,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/magazine/{year_month}/export/pdf")
+async def api_export_magazine_pdf(year_month: str) -> Response:
+    mag = await _ensure_magazine(year_month, refresh=False)
+    try:
+        pdf_bytes = render_magazine_pdf(mag)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    filename = f"the-ai-times-magazine-{year_month}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/clusters/{cluster_id}/reader")
