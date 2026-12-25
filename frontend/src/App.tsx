@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -12,33 +12,41 @@ import {
   Eye,
   FileText,
   Globe,
+  Newspaper,
   RefreshCw,
+  Search,
   Send,
+  X,
 } from "lucide-react";
 import {
   buildEdition,
   fetchEdition,
   fetchEditions,
+  isArxivUrl,
+  isGoogleNewsWrapper,
   publishEdition,
   reorderSection,
   updateEditionItem,
 } from "./api";
 import { ArchiveDrawer } from "./components/ArchiveDrawer";
 import { CompanyBlogsSection } from "./components/CompanyBlogsSection";
-import { MagazineView } from "./components/MagazineView";
+import { MagazineView, type MagazineMetaInfo } from "./components/MagazineView";
 import { ReaderDrawer } from "./components/ReaderDrawer";
 import { SourceHealthDrawer } from "./components/SourceHealthDrawer";
 import { StoryCard } from "./components/StoryCard";
 import {
   SECTION_ORDER,
-  type CompanyBlogPost,
   type EditionDetail,
   type EditionSummary,
+  type ReaderTarget,
   type SectionName,
   type Story,
 } from "./types";
 
 const RANGE_OPTIONS: number[] = [7, 30, 60];
+
+type ActiveTab = "digest" | "blogs" | "magazine";
+type StoryQuickFilter = "all" | "multi" | "direct" | "hn_arxiv";
 
 function monthBounds(ym: string): { start: string; end: string } | null {
   const m = /^(\d{4})-(\d{2})$/.exec(ym);
@@ -53,6 +61,24 @@ function monthBounds(ym: string): { start: string; end: string } | null {
   };
 }
 
+function daysBetweenInclusive(start: string, end: string): number {
+  const s = Date.parse(`${start}T00:00:00Z`);
+  const e = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return 30;
+  return Math.max(1, Math.round((e - s) / 86_400_000) + 1);
+}
+
+function pickDefaultEdition(list: EditionSummary[]): EditionSummary | undefined {
+  if (list.length === 0) return undefined;
+  const isRelative = (ed: EditionSummary) => !ed.subtitle.includes("Edition ·");
+  return (
+    list.find((ed) => ed.range_days === 30 && isRelative(ed)) ||
+    list.find((ed) => ed.range_days === 7 && isRelative(ed)) ||
+    list.find((ed) => isRelative(ed)) ||
+    list[0]
+  );
+}
+
 export function App() {
   const [edition, setEdition] = useState<EditionDetail | null>(null);
   const [editions, setEditions] = useState<EditionSummary[]>([]);
@@ -62,27 +88,104 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [editMode, setEditMode] = useState(false);
+  const [pendingClusters, setPendingClusters] = useState<Record<number, boolean>>({});
   const [healthOpen, setHealthOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [regionFilter, setRegionFilter] = useState<string>("All");
-  const [activeTab, setActiveTab] = useState<"digest" | "blogs" | "magazine">("digest");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [quickFilter, setQuickFilter] = useState<StoryQuickFilter>("all");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("digest");
+  const [magMeta, setMagMeta] = useState<MagazineMetaInfo | null>(null);
   const [readerStory, setReaderStory] = useState<Story | null>(null);
-  const [readerArticle, setReaderArticle] = useState<CompanyBlogPost | null>(null);
+  const [readerTarget, setReaderTarget] = useState<ReaderTarget | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customDays, setCustomDays] = useState<string>("120");
-  const [customMonth, setCustomMonth] = useState<string>("2026-01");
-  const [customStart, setCustomStart] = useState<string>("2026-01-01");
-  const [customEnd, setCustomEnd] = useState<string>("2026-01-31");
+  const [customMonth, setCustomMonth] = useState<string>(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    return `${y}-${m}`;
+  });
+  const [customStart, setCustomStart] = useState<string>(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    return `${y}-${m}-01`;
+  });
+  const [customEnd, setCustomEnd] = useState<string>(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  });
+  const [customRefreshLive, setCustomRefreshLive] = useState(false);
   const [dragState, setDragState] = useState<{
     section: SectionName;
     fromIndex: number;
     overIndex: number | null;
   } | null>(null);
 
+  const toastTimerRef = useRef<number | null>(null);
+  const pendingScrollSectionRef = useRef<string | null>(null);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Scroll to section cleanly after switching back to Front Page tab
+  useEffect(() => {
+    if (activeTab === "digest" && pendingScrollSectionRef.current) {
+      const targetId = pendingScrollSectionRef.current;
+      pendingScrollSectionRef.current = null;
+      const raf = window.requestAnimationFrame(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [activeTab, edition]);
+
+  const switchTab = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+    setCustomOpen(false);
+    if (!pendingScrollSectionRef.current) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
+
+  const openDigestReader = useCallback((story: Story) => {
+    setReaderTarget(null);
+    setReaderStory(story);
+  }, []);
+
+  const openTargetReader = useCallback((target: ReaderTarget) => {
+    setReaderStory(null);
+    setReaderTarget(target);
+  }, []);
+
+  const handleCloseReader = useCallback(() => {
+    setReaderStory(null);
+    setReaderTarget(null);
+  }, []);
+
+  const handleCloseHealth = useCallback(() => {
+    setHealthOpen(false);
+  }, []);
+
+  const handleCloseArchive = useCallback(() => {
+    setArchiveOpen(false);
   }, []);
 
   const refreshArchive = useCallback(async () => {
@@ -98,8 +201,9 @@ export function App() {
         setLoading(true);
         const list = await refreshArchive();
         if (!active) return;
-        if (list.length > 0) {
-          const detail = await fetchEdition(list[0].id);
+        const preferred = pickDefaultEdition(list);
+        if (preferred) {
+          const detail = await fetchEdition(preferred.id);
           if (!active) return;
           setEdition(detail);
           setRangeDays(detail.range_days);
@@ -123,6 +227,9 @@ export function App() {
       setEdition(detail);
       setRangeDays(detail.range_days);
       setRegionFilter("All");
+      setSearchQuery("");
+      setQuickFilter("all");
+      setActiveTab("digest");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load edition");
     } finally {
@@ -146,6 +253,9 @@ export function App() {
         const built = await buildEdition({ range_days: days, refresh_sources: false });
         setEdition(built);
         await refreshArchive();
+        setRegionFilter("All");
+        setSearchQuery("");
+        setQuickFilter("all");
         showToast(`Created Issue #${built.issue_number} (${days} days)`);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Build failed");
@@ -155,28 +265,52 @@ export function App() {
     }
   };
 
-  const handleBuildCustomDates = async (start: string, end: string) => {
+  const handleBuildCustomDates = async (start: string, end: string, forceRefresh?: boolean) => {
     if (!start || !end) {
       setError("Please select both a start date and an end date.");
       return;
     }
+    const shouldRefresh = forceRefresh ?? customRefreshLive;
+    const spanDays = daysBetweenInclusive(start, end);
+
+    // If not explicitly refreshing live sources and a matching edition already exists, load it instantaneously.
+    if (!shouldRefresh) {
+      const existing = editions.find(
+        (ed) =>
+          ed.window_start.slice(0, 10) === start &&
+          ed.window_end.slice(0, 10) === end
+      );
+      if (existing) {
+        await handleSelectEdition(existing.id);
+        setCustomOpen(false);
+        showToast(`Opened cached Issue #${existing.issue_number} (${start} → ${end})`);
+        return;
+      }
+    }
+
     try {
       setError(null);
-      setWorking(`Fetching historical AI news for ${start} → ${end} (Google News, HN, arXiv, archives)…`);
+      setWorking(
+        shouldRefresh
+          ? `Refreshing live sources for ${start} → ${end} (${spanDays}d)…`
+          : `Building ${start} → ${end} (${spanDays}d) from local archive…`
+      );
       const built = await buildEdition({
-        range_days: 30,
+        range_days: spanDays,
         start_date: start,
         end_date: end,
-        refresh_sources: true,
+        refresh_sources: shouldRefresh,
       });
       setEdition(built);
       setRangeDays(built.range_days);
       await refreshArchive();
       setRegionFilter("All");
+      setSearchQuery("");
+      setQuickFilter("all");
       setCustomOpen(false);
       showToast(`Built Issue #${built.issue_number}: ${built.subtitle}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Custom date fetch failed");
+      setError(e instanceof Error ? e.message : "Custom date build failed");
     } finally {
       setWorking(null);
     }
@@ -187,18 +321,24 @@ export function App() {
     setRangeDays(parsed);
     try {
       setError(null);
-      setWorking(`Fetching last ${parsed} days across date-searchable & archive sources…`);
+      setWorking(
+        customRefreshLive
+          ? `Fetching last ${parsed} days across date-searchable & archive sources…`
+          : `Building last ${parsed} days from local archive…`
+      );
       const built = await buildEdition({
         range_days: parsed,
-        refresh_sources: true,
+        refresh_sources: customRefreshLive,
       });
       setEdition(built);
       await refreshArchive();
       setRegionFilter("All");
+      setSearchQuery("");
+      setQuickFilter("all");
       setCustomOpen(false);
       showToast(`Built Issue #${built.issue_number} (last ${parsed} days)`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Custom day range fetch failed");
+      setError(e instanceof Error ? e.message : "Custom day range build failed");
     } finally {
       setWorking(null);
     }
@@ -215,7 +355,8 @@ export function App() {
       const built = await buildEdition({
         range_days: rangeDays,
         refresh_sources: refreshSources,
-        edition_id: edition?.range_days === rangeDays && edition.status === "draft" ? edition.id : null,
+        edition_id:
+          edition?.range_days === rangeDays && edition.status === "draft" ? edition.id : null,
       });
       setEdition(built);
       await refreshArchive();
@@ -232,8 +373,18 @@ export function App() {
     }
   };
 
+  const setClusterPending = (clusterId: number, active: boolean) => {
+    setPendingClusters((prev) => {
+      if (active) return { ...prev, [clusterId]: true };
+      const next = { ...prev };
+      delete next[clusterId];
+      return next;
+    });
+  };
+
   const handlePin = async (story: Story) => {
     if (!edition) return;
+    setClusterPending(story.cluster_id, true);
     try {
       const updated = await updateEditionItem(edition.id, story.cluster_id, {
         pinned: !story.pinned,
@@ -242,11 +393,14 @@ export function App() {
       showToast(!story.pinned ? "Story pinned to top" : "Story unpinned");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to pin story");
+    } finally {
+      setClusterPending(story.cluster_id, false);
     }
   };
 
   const handleHide = async (story: Story) => {
     if (!edition) return;
+    setClusterPending(story.cluster_id, true);
     try {
       const updated = await updateEditionItem(edition.id, story.cluster_id, {
         hidden: !story.hidden,
@@ -255,17 +409,22 @@ export function App() {
       showToast(!story.hidden ? "Story hidden from edition" : "Story restored");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update story visibility");
+    } finally {
+      setClusterPending(story.cluster_id, false);
     }
   };
 
   const handleChangeSection = async (story: Story, section: SectionName) => {
     if (!edition || story.section === section) return;
+    setClusterPending(story.cluster_id, true);
     try {
       const updated = await updateEditionItem(edition.id, story.cluster_id, { section });
       setEdition(updated);
       showToast(`Moved story to ${section}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to move story");
+    } finally {
+      setClusterPending(story.cluster_id, false);
     }
   };
 
@@ -324,6 +483,16 @@ export function App() {
     }
   };
 
+  const handleSectionJump = (sec: SectionName) => {
+    const id = `section-${sec.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    if (activeTab !== "digest") {
+      pendingScrollSectionRef.current = id;
+      setActiveTab("digest");
+    } else {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   const worldRegions = useMemo(() => {
     const items = edition?.sections["Around the World"] || [];
     const set = new Set<string>();
@@ -331,11 +500,123 @@ export function App() {
     return ["All", ...Array.from(set).sort()];
   }, [edition]);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const matchesStoryFilter = useCallback(
+    (s: Story): boolean => {
+      if (quickFilter === "multi" && s.domain_count < 2) return false;
+      if (quickFilter === "direct") {
+        const hasDirect = s.sources.some((src) => !isGoogleNewsWrapper(src.url));
+        if (!hasDirect) return false;
+      }
+      if (quickFilter === "hn_arxiv") {
+        const hasHnOrArxiv =
+          s.hn_points > 0 ||
+          s.sources.some(
+            (src) => src.source_id === "hacker_news" || isArxivUrl(src.url)
+          );
+        if (!hasHnOrArxiv) return false;
+      }
+      if (!normalizedQuery) return true;
+      return (
+        s.headline.toLowerCase().includes(normalizedQuery) ||
+        s.summary.toLowerCase().includes(normalizedQuery) ||
+        s.region.toLowerCase().includes(normalizedQuery) ||
+        s.sources.some((src) => src.source_name.toLowerCase().includes(normalizedQuery))
+      );
+    },
+    [normalizedQuery, quickFilter]
+  );
+
+  const filterCounts = useMemo(() => {
+    if (!edition) return { total: 0, matched: 0 };
+    let total = 0;
+    let matched = 0;
+    for (const sec of SECTION_ORDER) {
+      let list = edition.sections[sec] || [];
+      total += list.length;
+      if (sec === "Around the World" && regionFilter !== "All") {
+        list = list.filter((s) => s.region === regionFilter);
+      }
+      matched += list.filter(matchesStoryFilter).length;
+    }
+    return { total, matched };
+  }, [edition, matchesStoryFilter, regionFilter]);
+
+  const hasActiveFrontFilter = Boolean(normalizedQuery) || quickFilter !== "all" || regionFilter !== "All";
+
   const healthSummary = edition?.source_health?.summary;
   const issueCount =
     (healthSummary?.partial || 0) +
     (healthSummary?.rate_limited || 0) +
     (healthSummary?.failed || 0);
+
+  // Tab-aware masthead metadata
+  const mastheadLeft =
+    activeTab === "blogs"
+      ? "Company Desk"
+      : activeTab === "magazine"
+      ? magMeta?.issueLabel || "Special Issue"
+      : edition
+      ? `Issue #${edition.issue_number}`
+      : "First Edition";
+
+  const mastheadCenter =
+    activeTab === "blogs"
+      ? "18 Official & Engineering Blog Feeds"
+      : activeTab === "magazine"
+      ? magMeta
+        ? `Monthly Magazine · ${magMeta.monthLabel}`
+        : "Monthly AI Review Magazine"
+      : edition
+      ? edition.subtitle
+      : `Global AI Digest · Last ${rangeDays} Days`;
+
+  const mastheadRight = (() => {
+    if (activeTab === "blogs") {
+      return (
+        <span className="inline-flex items-center gap-1 border border-forest px-2 py-0.5 text-[11px] font-bold tracking-[0.1em] text-forest">
+          17 Companies
+        </span>
+      );
+    }
+    if (activeTab === "magazine") {
+      return (
+        <span
+          className={[
+            "inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold tracking-[0.1em]",
+            magMeta?.isCurrentMonth
+              ? "border-ochre text-ochre"
+              : "border-ink text-ink",
+          ].join(" ")}
+        >
+          {magMeta?.isCurrentMonth ? "In Progress" : "Monthly Issue"}
+        </span>
+      );
+    }
+    if (edition) {
+      return (
+        <span
+          className={[
+            "inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold tracking-[0.1em]",
+            edition.status === "published"
+              ? "border-forest text-forest"
+              : "border-crimson text-crimson",
+          ].join(" ")}
+        >
+          {edition.status === "published" ? <CheckCircle2 className="h-3 w-3" /> : null}
+          {edition.status}
+        </span>
+      );
+    }
+    return <span>Ready</span>;
+  })();
+
+  const navTabs: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
+    { id: "digest", label: "Front Page", icon: <Newspaper className="h-3.5 w-3.5" /> },
+    { id: "blogs", label: "Company Blogs", icon: <Building2 className="h-3.5 w-3.5" /> },
+    { id: "magazine", label: "Monthly Magazine", icon: <BookOpen className="h-3.5 w-3.5" /> },
+  ];
 
   return (
     <div className="min-h-screen bg-paper text-ink">
@@ -343,213 +624,216 @@ export function App() {
         {/* Broadsheet Masthead */}
         <header className="pt-5 sm:pt-7">
           <div className="double-rule-y py-4 sm:py-5 text-center">
-            <div className="mb-1.5 font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.18em] text-crimson">
+            <div className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.18em] text-crimson">
               Independent · Grounded · Verified Primary Sources
             </div>
             <h1 className="font-display text-4xl sm:text-6xl lg:text-[4.25rem] font-black tracking-[-0.025em] leading-[1.02] text-ink">
               The AI Times
             </h1>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-2.5 px-1 font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.06em] text-muted">
-              <span>
-                {edition ? `Issue #${edition.issue_number}` : "First Edition"}
-              </span>
-              <span className="text-ink-soft font-medium">
-                {edition
-                  ? edition.subtitle
-                  : `Global AI Digest · Last ${rangeDays} Days`}
-              </span>
-              <span>
-                {edition ? (
-                  <span
-                    className={[
-                      "inline-flex items-center gap-1 border px-2 py-0.5 text-[9.5px] font-bold tracking-[0.12em]",
-                      edition.status === "published"
-                        ? "border-forest text-forest"
-                        : "border-crimson text-crimson",
-                    ].join(" ")}
-                  >
-                    {edition.status === "published" ? (
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                    ) : null}
-                    {edition.status}
-                  </span>
-                ) : (
-                  "Ready"
-                )}
-              </span>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-2.5 px-1 font-mono text-[11px] uppercase tracking-[0.06em] text-muted">
+              <span>{mastheadLeft}</span>
+              <span className="text-ink-soft font-medium">{mastheadCenter}</span>
+              <span>{mastheadRight}</span>
             </div>
           </div>
         </header>
 
-        {/* Sticky Editorial Toolbar */}
-        <div className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 border-b border-ink bg-paper/95 px-4 sm:px-6 lg:px-8 py-2.5 backdrop-blur-sm">
+        {/* Sticky Editorial Toolbar (tab-aware) */}
+        <div className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 border-b border-ink bg-paper/95 px-4 sm:px-6 lg:px-8 py-2 backdrop-blur-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Left group: Time range + Refresh */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div
-                className="inline-flex border border-ink bg-card"
-                role="group"
-                aria-label="Time range"
-              >
-                {RANGE_OPTIONS.map((d) => (
+            {/* Explicit 3-Tab Primary Navigation */}
+            <nav
+              aria-label="Primary views"
+              className="inline-flex border border-ink bg-card"
+              role="tablist"
+            >
+              {navTabs.map((tab, i) => {
+                const active = activeTab === tab.id;
+                return (
                   <button
-                    key={d}
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => switchTab(tab.id)}
+                    className={[
+                      "inline-flex items-center gap-1.5 px-3 py-1.5 font-sans text-xs font-semibold transition-colors",
+                      i > 0 ? "border-l border-ink" : "",
+                      active
+                        ? tab.id === "blogs"
+                          ? "bg-crimson text-white"
+                          : "bg-ink text-paper"
+                        : "text-ink-soft hover:bg-rule/40 hover:text-ink",
+                    ].join(" ")}
+                  >
+                    {tab.icon}
+                    <span className="hidden sm:inline">{tab.label}</span>
+                    <span className="sm:hidden">
+                      {tab.id === "digest"
+                        ? "Front Page"
+                        : tab.id === "blogs"
+                        ? "Blogs"
+                        : "Magazine"}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right-side actions (Digest-only controls hidden on Blogs / Magazine) */}
+            {activeTab === "digest" ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  className="inline-flex border border-ink bg-card"
+                  role="group"
+                  aria-label="Time range"
+                >
+                  {RANGE_OPTIONS.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      disabled={!!working}
+                      onClick={() => handleRangeChange(d)}
+                      className={[
+                        "px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
+                        rangeDays === d && !customOpen
+                          ? "bg-ink text-paper"
+                          : "text-ink hover:bg-rule/40",
+                      ].join(" ")}
+                    >
+                      {d}d
+                    </button>
+                  ))}
+                  <button
                     type="button"
                     disabled={!!working}
-                    onClick={() => handleRangeChange(d)}
+                    onClick={() => setCustomOpen((v) => !v)}
                     className={[
-                      "px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
-                      rangeDays === d && !customOpen
+                      "inline-flex items-center gap-1 border-l border-ink px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
+                      customOpen || !RANGE_OPTIONS.includes(rangeDays)
                         ? "bg-ink text-paper"
                         : "text-ink hover:bg-rule/40",
                     ].join(" ")}
+                    title="Pick any number of days, month (e.g. Nov 2026), or exact dates"
                   >
-                    {d}d
+                    <Calendar className="h-3 w-3" />
+                    <span className="hidden sm:inline">Custom</span>
                   </button>
-                ))}
+                </div>
+
                 <button
                   type="button"
                   disabled={!!working}
-                  onClick={() => setCustomOpen((v) => !v)}
-                  className={[
-                    "inline-flex items-center gap-1 border-l border-ink px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors",
-                    customOpen || !RANGE_OPTIONS.includes(rangeDays)
-                      ? "bg-ink text-paper"
-                      : "text-ink hover:bg-rule/40",
-                  ].join(" ")}
-                  title="Pick any number of days, month (e.g. Jan 2026), or exact dates"
+                  onClick={() => handleRefreshAndBuild(true)}
+                  className="inline-flex items-center gap-1.5 border border-ink bg-crimson px-3 py-1.5 font-sans text-xs font-semibold text-white hover:bg-crimson/90 disabled:opacity-50"
                 >
-                  <Calendar className="h-3 w-3" />
-                  <span>Custom</span>
+                  <RefreshCw className={`h-3.5 w-3.5 ${working ? "animate-spin" : ""}`} />
+                  <span className="hidden md:inline">Fetch &amp; Build</span>
+                  <span className="md:hidden">Fetch</span>
                 </button>
-              </div>
 
-              <button
-                type="button"
-                disabled={!!working}
-                onClick={() => handleRefreshAndBuild(true)}
-                className="inline-flex items-center gap-1.5 border border-ink bg-crimson px-3 py-1.5 font-sans text-xs font-semibold text-white hover:bg-crimson/90 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${working ? "animate-spin" : ""}`} />
-                <span className="hidden sm:inline">Fetch &amp; Build</span>
-                <span className="sm:hidden">Fetch</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab((t) => (t === "blogs" ? "digest" : "blogs"))}
-                className={[
-                  "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
-                  activeTab === "blogs"
-                    ? "border-crimson bg-crimson text-white"
-                    : "border-rule bg-card text-ink hover:border-crimson hover:text-crimson",
-                ].join(" ")}
-              >
-                <Building2 className="h-3.5 w-3.5" />
-                <span>Company Blogs</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab((t) => (t === "magazine" ? "digest" : "magazine"))}
-                className={[
-                  "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
-                  activeTab === "magazine"
-                    ? "border-ink bg-ink text-paper"
-                    : "border-rule bg-card text-ink hover:border-ink",
-                ].join(" ")}
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>Magazine</span>
-              </button>
-
-              {edition && activeTab === "digest" && (
-                <button
-                  type="button"
-                  onClick={() => setEditMode((v) => !v)}
-                  className={[
-                    "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
-                    editMode
-                      ? "border-ink bg-ink text-paper"
-                      : "border-rule bg-card text-ink hover:border-ink",
-                  ].join(" ")}
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  <span>{editMode ? "Done Editing" : "Edit Desk"}</span>
-                </button>
-              )}
-            </div>
-
-            {/* Right group: Health, Archive, Publish, Exports */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setHealthOpen(true)}
-                className={[
-                  "inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[11px] transition-colors",
-                  issueCount > 0
-                    ? "border-ochre/60 bg-ochre/10 text-ochre hover:border-ochre"
-                    : "border-forest/50 bg-forest/5 text-forest hover:border-forest",
-                ].join(" ")}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                {healthSummary ? (
-                  <span>
-                    {healthSummary.ok}/{healthSummary.total} OK
-                    {issueCount > 0 ? ` · ${issueCount} gap${issueCount > 1 ? "s" : ""}` : ""}
-                  </span>
-                ) : (
-                  <span>Sources</span>
+                {edition && (
+                  <button
+                    type="button"
+                    onClick={() => setEditMode((v) => !v)}
+                    aria-label={editMode ? "Done editing" : "Edit Desk"}
+                    title={editMode ? "Done editing" : "Edit Desk"}
+                    className={[
+                      "inline-flex items-center gap-1 border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors",
+                      editMode
+                        ? "border-ink bg-ink text-paper"
+                        : "border-rule bg-card text-ink hover:border-ink",
+                    ].join(" ")}
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span className="hidden lg:inline">
+                      {editMode ? "Done Editing" : "Edit Desk"}
+                    </span>
+                  </button>
                 )}
-              </button>
 
-              <button
-                type="button"
-                onClick={() => setArchiveOpen(true)}
-                className="inline-flex items-center gap-1 border border-rule bg-card px-2.5 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
-                title="Edition Archive"
-              >
-                <Archive className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Archive</span>
-              </button>
-
-              {edition && edition.status !== "published" && (
                 <button
                   type="button"
-                  disabled={!!working}
-                  onClick={handlePublish}
-                  className="inline-flex items-center gap-1 border border-forest bg-forest px-2.5 py-1.5 font-sans text-xs font-semibold text-white hover:bg-forest/90 disabled:opacity-50"
+                  onClick={() => setHealthOpen(true)}
+                  className={[
+                    "inline-flex items-center gap-1 border px-2.5 py-1.5 font-mono text-[11px] transition-colors",
+                    issueCount > 0
+                      ? "border-ochre/60 bg-ochre/10 text-ochre hover:border-ochre"
+                      : "border-forest/50 bg-forest/5 text-forest hover:border-forest",
+                  ].join(" ")}
+                  title="Inspect source health and coverage gaps"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Publish</span>
+                  <Activity className="h-3.5 w-3.5" />
+                  {healthSummary ? (
+                    <span className="hidden md:inline">
+                      {healthSummary.ok}/{healthSummary.total} OK
+                      {issueCount > 0 ? ` · ${issueCount} gap${issueCount > 1 ? "s" : ""}` : ""}
+                    </span>
+                  ) : (
+                    <span>Sources</span>
+                  )}
                 </button>
-              )}
 
-              {edition && (
-                <>
-                  <a
-                    href={`/api/editions/${edition.id}/export/html`}
-                    className="inline-flex items-center gap-1 border border-rule bg-card px-2.5 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
-                    title="Download self-contained HTML web page"
+                <button
+                  type="button"
+                  onClick={() => setArchiveOpen(true)}
+                  className="inline-flex items-center gap-1 border border-rule bg-card px-2.5 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
+                  title="Edition Archive"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Archive</span>
+                </button>
+
+                {edition && edition.status !== "published" && (
+                  <button
+                    type="button"
+                    disabled={!!working}
+                    onClick={handlePublish}
+                    aria-label="Publish edition"
+                    title="Publish edition"
+                    className="inline-flex items-center gap-1 border border-forest bg-forest px-2.5 py-1.5 font-sans text-xs font-semibold text-white hover:bg-forest/90 disabled:opacity-50"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>HTML</span>
-                  </a>
-                  <a
-                    href={`/api/editions/${edition.id}/export/pdf`}
-                    className="inline-flex items-center gap-1 border border-rule bg-card px-2.5 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
-                    title="Download print-ready PDF edition"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>PDF</span>
-                  </a>
-                </>
-              )}
-            </div>
+                    <Send className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Publish</span>
+                  </button>
+                )}
+
+                {edition && (
+                  <>
+                    <a
+                      href={`/api/editions/${edition.id}/export/html`}
+                      className="inline-flex items-center gap-1 border border-rule bg-card px-2 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
+                      title="Download self-contained Digest HTML"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span className="hidden xl:inline">HTML</span>
+                    </a>
+                    <a
+                      href={`/api/editions/${edition.id}/export/pdf`}
+                      className="inline-flex items-center gap-1 border border-rule bg-card px-2 py-1.5 font-sans text-xs font-medium text-ink hover:border-ink"
+                      title="Download print-ready Digest PDF"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span className="hidden xl:inline">PDF</span>
+                    </a>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="hidden sm:flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-muted">
+                {activeTab === "blogs" ? (
+                  <span>Official labs &amp; engineering feeds</span>
+                ) : (
+                  <span>
+                    {magMeta ? `${magMeta.monthLabel} · ${magMeta.issueLabel}` : "Monthly archive"}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Section navigation strip */}
-          {edition && (
+          {/* Section navigation strip (only shown on Front Page for clean, compact sticky bar elsewhere) */}
+          {activeTab === "digest" && edition && (
             <nav
               aria-label="Newspaper sections"
               className="no-scrollbar mt-2 flex items-center gap-4 overflow-x-auto border-t border-rule/80 pt-2 font-sans text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-soft"
@@ -557,50 +841,30 @@ export function App() {
               {SECTION_ORDER.map((sec) => {
                 const count = edition.sections[sec]?.length || 0;
                 return (
-                  <a
+                  <button
                     key={sec}
-                    href={`#section-${sec.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-                    onClick={() => setActiveTab("digest")}
-                    className="shrink-0 hover:text-crimson transition-colors"
+                    type="button"
+                    onClick={() => handleSectionJump(sec)}
+                    className="shrink-0 uppercase tracking-[0.09em] hover:text-crimson transition-colors"
                   >
                     {sec}{" "}
-                    <span className="font-mono text-[10px] font-normal text-muted">
+                    <span className="font-mono text-[11px] font-normal text-muted">
                       ({count})
                     </span>
-                  </a>
+                  </button>
                 );
               })}
-              <button
-                type="button"
-                onClick={() => setActiveTab("blogs")}
-                className={[
-                  "shrink-0 uppercase tracking-[0.09em] transition-colors hover:text-crimson",
-                  activeTab === "blogs" ? "text-crimson underline underline-offset-4" : "",
-                ].join(" ")}
-              >
-                Company Blogs
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("magazine")}
-                className={[
-                  "shrink-0 uppercase tracking-[0.09em] transition-colors hover:text-crimson",
-                  activeTab === "magazine" ? "text-ink underline underline-offset-4" : "",
-                ].join(" ")}
-              >
-                Monthly Magazine
-              </button>
             </nav>
           )}
         </div>
 
-        {/* Custom Date Range / Month Picker Bar */}
-        {customOpen && (
-          <div className="mt-3 border border-ink bg-card p-4 text-xs shadow-sm">
+        {/* Custom Date Range / Month Picker Bar (Digest tab only) */}
+        {activeTab === "digest" && customOpen && (
+          <div className="mt-3 border border-ink bg-card p-4 text-xs shadow-sm space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Option A: Custom N days */}
               <div className="space-y-1.5">
-                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-crimson">
                   Custom Days (1–730)
                 </label>
                 <div className="flex gap-1.5">
@@ -618,14 +882,14 @@ export function App() {
                     onClick={handleBuildCustomDays}
                     className="border border-ink bg-ink px-3 py-1.5 font-sans text-xs font-semibold text-paper hover:bg-ink/90 disabled:opacity-50"
                   >
-                    Fetch Last {customDays || "N"}d
+                    Build Last {customDays || "N"}d
                   </button>
                 </div>
               </div>
 
               {/* Option B: Pick any Month / Year */}
               <div className="space-y-1.5">
-                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-crimson">
                   Pick Any Month &amp; Year
                 </label>
                 <div className="flex gap-1.5">
@@ -653,7 +917,7 @@ export function App() {
                     }}
                     className="border border-ink bg-crimson px-3 py-1.5 font-sans text-xs font-semibold text-white hover:bg-crimson/90 disabled:opacity-50"
                   >
-                    Fetch {customMonth}
+                    Open {customMonth}
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-0.5">
@@ -679,7 +943,7 @@ export function App() {
                           }
                         }}
                         className={[
-                          "border px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:opacity-50",
+                          "border px-1.5 py-0.5 font-mono text-[11px] transition-colors disabled:opacity-50",
                           active
                             ? "border-crimson bg-crimson text-white"
                             : "border-rule bg-paper text-ink-soft hover:border-ink",
@@ -694,7 +958,7 @@ export function App() {
 
               {/* Option C: Exact From / To dates */}
               <div className="space-y-1.5">
-                <label className="block font-mono text-[10px] font-bold uppercase tracking-wider text-crimson">
+                <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-crimson">
                   Exact Date Range
                 </label>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -722,12 +986,21 @@ export function App() {
                 </div>
               </div>
             </div>
-            <p className="mt-2.5 border-t border-rule pt-2 font-serif text-[12.5px] text-muted">
-              Historical ranges use <strong>Google News RSS date-search</strong>, chunked{" "}
-              <strong>Hacker News Algolia</strong>, <strong>arXiv</strong>, and archive-bearing lab
-              feeds. Rolling RSS feeds and GDELT DOC 2.0 (~last 90 days) are marked honestly in
-              Source Health when outside their range.
-            </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-2.5">
+              <p className="font-serif text-[13px] text-muted">
+                Months already saved in SQLite open immediately when live refresh is off.
+              </p>
+              <label className="inline-flex cursor-pointer items-center gap-2 font-mono text-[11px] text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={customRefreshLive}
+                  onChange={(e) => setCustomRefreshLive(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#8b1e24]"
+                />
+                <span>Refresh live sources (slower)</span>
+              </label>
+            </div>
           </div>
         )}
 
@@ -754,7 +1027,11 @@ export function App() {
           </div>
         )}
         {toast && (
-          <div className="fixed bottom-5 right-5 z-50 border border-ink bg-ink px-4 py-2 font-mono text-xs text-paper shadow-lg">
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 right-5 z-50 border border-ink bg-ink px-4 py-2 font-mono text-xs text-paper shadow-lg"
+          >
             {toast}
           </div>
         )}
@@ -771,7 +1048,8 @@ export function App() {
                   `${healthSummary.rate_limited} rate-limited, `}
                 {healthSummary.partial > 0 &&
                   `${healthSummary.partial} partial/rolling RSS gap(s) `}
-                in this {edition.range_days}-day window. Local DB archives preserve fetched items.
+                in this {edition.range_days}-day window ({edition.window_start.slice(0, 10)} →{" "}
+                {edition.window_end.slice(0, 10)}).
               </span>
             </div>
             <button
@@ -814,7 +1092,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setHiddenOpen(false)}
-                className="font-mono text-[10px] uppercase text-muted underline"
+                className="font-mono text-[11px] uppercase text-muted underline"
               >
                 Close
               </button>
@@ -826,15 +1104,16 @@ export function App() {
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-rule/60 pb-2 text-sm"
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="font-mono text-[10px] uppercase text-muted mr-2">
+                    <span className="font-mono text-[11px] uppercase text-muted mr-2">
                       {st.section}
                     </span>
                     <span className="font-serif text-ink-soft">{st.headline}</span>
                   </div>
                   <button
                     type="button"
+                    disabled={Boolean(pendingClusters[st.cluster_id])}
                     onClick={() => handleHide(st)}
-                    className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[10px] uppercase text-ink hover:border-forest hover:text-forest"
+                    className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[11px] uppercase text-ink hover:border-forest hover:text-forest disabled:opacity-40"
                   >
                     <Eye className="h-3 w-3" /> Restore
                   </button>
@@ -847,21 +1126,34 @@ export function App() {
         {/* Main Content */}
         {activeTab === "magazine" ? (
           <MagazineView
-            onOpenArticle={(post) => {
-              setReaderStory(null);
-              setReaderArticle(post);
-            }}
+            onOpenReader={openTargetReader}
+            onMonthChange={setMagMeta}
           />
         ) : activeTab === "blogs" ? (
-          <CompanyBlogsSection
-            onOpenPost={(post) => {
-              setReaderStory(null);
-              setReaderArticle(post);
-            }}
-          />
+          <CompanyBlogsSection onOpenReader={openTargetReader} />
         ) : loading ? (
-          <div className="py-24 text-center font-serif text-lg text-muted">
-            Loading The AI Times…
+          <div className="mt-6 space-y-8 animate-pulse" aria-busy="true">
+            <div className="h-10 border border-rule bg-card" />
+            <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-8">
+              <div className="space-y-3 border-b lg:border-b-0 lg:border-r border-rule pb-6 lg:pr-8">
+                <div className="h-3 w-1/3 bg-[#e7dfd0]" />
+                <div className="h-9 w-11/12 bg-[#e7dfd0]" />
+                <div className="h-9 w-3/4 bg-[#e7dfd0]" />
+                <div className="pt-2 space-y-2">
+                  <div className="h-4 w-full bg-[#ede6d8]" />
+                  <div className="h-4 w-5/6 bg-[#ede6d8]" />
+                </div>
+              </div>
+              <div className="space-y-6">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="space-y-2 border-b border-rule pb-4 last:border-b-0">
+                    <div className="h-3 w-1/2 bg-[#e7dfd0]" />
+                    <div className="h-5 w-full bg-[#e7dfd0]" />
+                    <div className="h-4 w-5/6 bg-[#ede6d8]" />
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         ) : !edition ? (
           <div className="mx-auto my-16 max-w-xl border-2 border-ink bg-card p-8 text-center">
@@ -902,13 +1194,86 @@ export function App() {
             </button>
           </div>
         ) : (
-          <main className="mt-6 space-y-10">
+          <main className="mt-5 space-y-10">
+            {/* Front Page Search & Quick Filter Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border border-rule bg-card px-3.5 py-2.5">
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter this edition (model, lab, topic)…"
+                  className="w-full border border-rule bg-paper py-1.5 pl-8 pr-3 font-sans text-xs text-ink placeholder:text-muted focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["all", "All"],
+                    ["multi", "Multi-source"],
+                    ["direct", "Direct links"],
+                    ["hn_arxiv", "HN / arXiv"],
+                  ] as const
+                ).map(([id, label]) => {
+                  const active = quickFilter === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setQuickFilter(id)}
+                      className={[
+                        "border px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider transition-colors",
+                        active
+                          ? "border-ink bg-ink text-paper"
+                          : "border-rule bg-paper text-ink-soft hover:border-ink",
+                      ].join(" ")}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+                {hasActiveFrontFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setQuickFilter("all");
+                      setRegionFilter("All");
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 font-mono text-[11px] uppercase text-crimson hover:underline"
+                  >
+                    <X className="h-3 w-3" /> Reset ({filterCounts.matched}/{filterCounts.total})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {hasActiveFrontFilter && filterCounts.matched === 0 && (
+              <div className="border border-rule bg-card p-8 text-center font-serif text-muted">
+                No stories in this edition match your search or filter.{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setQuickFilter("all");
+                    setRegionFilter("All");
+                  }}
+                  className="font-semibold text-crimson underline"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+
             {SECTION_ORDER.map((sectionName) => {
               let stories = edition.sections[sectionName] || [];
               if (sectionName === "Around the World" && regionFilter !== "All") {
                 stories = stories.filter((s) => s.region === regionFilter);
               }
-              if (stories.length === 0 && sectionName !== "Around the World") return null;
+              stories = stories.filter(matchesStoryFilter);
+              if (stories.length === 0) return null;
 
               const sectionId = `section-${sectionName
                 .toLowerCase()
@@ -934,7 +1299,7 @@ export function App() {
                             type="button"
                             onClick={() => setRegionFilter(reg)}
                             className={[
-                              "border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors",
+                              "border px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider transition-colors",
                               regionFilter === reg
                                 ? "border-ink bg-ink text-paper"
                                 : "border-rule bg-card text-ink-soft hover:border-ink",
@@ -955,12 +1320,13 @@ export function App() {
                             story={stories[0]}
                             variant="lead"
                             editMode={editMode}
+                            pending={Boolean(pendingClusters[stories[0].cluster_id])}
                             index={0}
                             totalInSection={stories.length}
-                            onOpenReader={setReaderStory}
+                            onOpenReader={openDigestReader}
                             onPin={handlePin}
                             onHide={handleHide}
-                            onMove={(s, d) => handleMove(sectionName, 0, d)}
+                            onMove={(_s, d) => handleMove(sectionName, 0, d)}
                             onChangeSection={handleChangeSection}
                           />
                         </div>
@@ -974,12 +1340,13 @@ export function App() {
                                 story={st}
                                 variant="compact"
                                 editMode={editMode}
+                                pending={Boolean(pendingClusters[st.cluster_id])}
                                 index={i + 1}
                                 totalInSection={stories.length}
-                                onOpenReader={setReaderStory}
+                                onOpenReader={openDigestReader}
                                 onPin={handlePin}
                                 onHide={handleHide}
-                                onMove={(s, d) => handleMove(sectionName, i + 1, d)}
+                                onMove={(_s, d) => handleMove(sectionName, i + 1, d)}
                                 onChangeSection={handleChangeSection}
                               />
                             </div>
@@ -997,12 +1364,13 @@ export function App() {
                                 story={st}
                                 variant="grid"
                                 editMode={editMode}
+                                pending={Boolean(pendingClusters[st.cluster_id])}
                                 index={i + 4}
                                 totalInSection={stories.length}
-                                onOpenReader={setReaderStory}
+                                onOpenReader={openDigestReader}
                                 onPin={handlePin}
                                 onHide={handleHide}
-                                onMove={(s, d) => handleMove(sectionName, i + 4, d)}
+                                onMove={(_s, d) => handleMove(sectionName, i + 4, d)}
                                 onChangeSection={handleChangeSection}
                               />
                             </div>
@@ -1031,9 +1399,10 @@ export function App() {
                             story={st}
                             variant="grid"
                             editMode={editMode}
+                            pending={Boolean(pendingClusters[st.cluster_id])}
                             index={idx}
                             totalInSection={stories.length}
-                            onOpenReader={setReaderStory}
+                            onOpenReader={openDigestReader}
                             onPin={handlePin}
                             onHide={handleHide}
                             onMove={(_s, d) => handleMove(sectionName, idx, d)}
@@ -1066,12 +1435,6 @@ export function App() {
                       ))}
                     </div>
                   )}
-
-                  {stories.length === 0 && (
-                    <p className="py-4 font-serif italic text-muted">
-                      No stories match the selected region filter in this edition.
-                    </p>
-                  )}
                 </section>
               );
             })}
@@ -1079,7 +1442,7 @@ export function App() {
         )}
 
         {/* Footer */}
-        <footer className="mt-14 border-t-4 border-double border-ink pt-4 text-center font-mono text-[10.5px] uppercase tracking-wider text-muted">
+        <footer className="mt-14 border-t-4 border-double border-ink pt-4 text-center font-mono text-[11px] uppercase tracking-wider text-muted">
           The AI Times · Built on open, free sources · Every headline, date, and link traces to
           a real retrieved article
         </footer>
@@ -1087,20 +1450,17 @@ export function App() {
 
       <ReaderDrawer
         story={readerStory}
-        article={readerArticle}
-        onClose={() => {
-          setReaderStory(null);
-          setReaderArticle(null);
-        }}
+        target={readerTarget}
+        onClose={handleCloseReader}
       />
       <SourceHealthDrawer
         open={healthOpen}
-        onClose={() => setHealthOpen(false)}
+        onClose={handleCloseHealth}
         health={edition?.source_health || null}
       />
       <ArchiveDrawer
         open={archiveOpen}
-        onClose={() => setArchiveOpen(false)}
+        onClose={handleCloseArchive}
         editions={editions}
         currentId={edition?.id || null}
         onSelect={handleSelectEdition}

@@ -31,3 +31,7 @@ npm-debug.log*
 Thumbs.db
 *.log
 .chrome-tmp/
+
+# Local agent metadata
+.agents/
+

@@ -16,27 +16,7 @@ from backend.pipeline.cluster import cluster_articles
 from backend.pipeline.normalize import is_ai_relevant
 from backend.pipeline.rank import score_cluster
 from backend.pipeline.summarize import summarize_cluster
-
-COMPANY_MAP: dict[str, str] = {
-    "openai_news": "OpenAI",
-    "anthropic_news_mirror": "Anthropic",
-    "google_deepmind": "Google DeepMind",
-    "google_ai_blog": "Google AI",
-    "google_research": "Google Research",
-    "huggingface_blog": "Hugging Face",
-    "microsoft_research": "Microsoft",
-    "nvidia_blog": "NVIDIA",
-    "nvidia_dev_blog": "NVIDIA",
-    "aws_ml_blog": "AWS",
-    "mistral_news_mirror": "Mistral AI",
-    "xai_news_mirror": "xAI",
-    "cloudflare_blog": "Cloudflare",
-    "github_blog": "GitHub",
-    "engineering_meta": "Meta",
-    "netflix_techblog": "Netflix",
-    "stripe_blog": "Stripe",
-    "vercel_blog": "Vercel",
-}
+from backend.reader import COMPANY_NAME_MAP
 
 CHAPTER_LIMITS: dict[str, int] = {
     "Models & Products": 6,
@@ -145,6 +125,18 @@ async def build_magazine_issue(
             if dt_s and (sid not in src_month_oldest or dt_s < src_month_oldest[sid]):
                 src_month_oldest[sid] = dt_s
         latest_health = get_source_health_snapshot(conn)
+        cluster_rows = conn.execute(
+            """
+            SELECT article_id, cluster_id
+            FROM story_cluster_articles
+            ORDER BY is_primary DESC, cluster_id DESC
+            """
+        ).fetchall()
+        cluster_id_by_article: dict[int, int] = {}
+        for cr in cluster_rows:
+            aid = int(cr["article_id"])
+            if aid not in cluster_id_by_article:
+                cluster_id_by_article[aid] = int(cr["cluster_id"])
 
     # Separate AI news items vs official company tech/engineering blogs.
     news_articles = [
@@ -169,6 +161,9 @@ async def build_magazine_issue(
 
     llm_sem = asyncio.Semaphore(4)
 
+    def _is_gnews(a: dict[str, Any]) -> bool:
+        return a.get("source_id") == "google_news_rss" or "news.google.com/rss/articles/" in (a.get("url") or "").lower()
+
     async def _score_one(d):
         primary = d.primary_article
         region = classify_region(d.articles, primary)
@@ -184,9 +179,25 @@ async def build_magazine_issue(
         )
         async with llm_sem:
             summary, method = await summarize_cluster(d.articles, primary, allow_llm=allow_llm)
+
+        # Prefer direct non-GNews sources first in both sources & alternate_sources.
+        ordered_articles = sorted(
+            d.articles,
+            key=lambda a: (1 if _is_gnews(a) else 0, 0 if a["id"] == primary["id"] else 1),
+        )
         sources_list = []
         seen_labels = set()
-        for a in d.articles:
+        alternate_sources = []
+        for a in ordered_articles:
+            alternate_sources.append(
+                {
+                    "article_id": a["id"],
+                    "source_id": a["source_id"],
+                    "source_name": a["source_name"],
+                    "url": a["url"],
+                    "is_primary": a["id"] == primary["id"],
+                }
+            )
             lbl = (
                 a["source_domain"]
                 if a["source_id"] == "hacker_news" and a["source_domain"] != "news.ycombinator.com"
@@ -207,8 +218,18 @@ async def build_magazine_issue(
                     else None,
                 }
             )
+
+        linked_cluster_id = cluster_id_by_article.get(int(primary["id"]))
+        if linked_cluster_id is None:
+            for a in ordered_articles:
+                cid = cluster_id_by_article.get(int(a["id"]))
+                if cid is not None:
+                    linked_cluster_id = cid
+                    break
+
         return {
             "article_id": primary["id"],
+            "cluster_id": linked_cluster_id,
             "cluster_key": d.cluster_key,
             "headline": primary["title"],
             "summary": summary,
@@ -224,8 +245,10 @@ async def build_magazine_issue(
             "hn_points": d.hn_points,
             "hn_comments": d.hn_comments,
             "sources": sources_list[:5],
+            "alternate_sources": alternate_sources,
             "primary_url": primary["url"],
             "is_arxiv": primary.get("source_id") == "arxiv_api",
+            "is_official_blog": False,
         }
 
     scored = await asyncio.gather(*[_score_one(d) for d in drafts[:260]])
@@ -272,7 +295,7 @@ async def build_magazine_issue(
     seen_blog_comp: set[str] = set()
     seen_blog_urls: set[str] = set()
     for b in blog_articles_sorted:
-        comp = COMPANY_MAP.get(b["source_id"], b["source_name"])
+        comp = COMPANY_NAME_MAP.get(b["source_id"], b["source_name"])
         if comp in seen_blog_comp or b["canonical_url"] in seen_blog_urls:
             continue
         seen_blog_comp.add(comp)
@@ -280,6 +303,7 @@ async def build_magazine_issue(
         company_blogs.append(
             {
                 "article_id": b["id"],
+                "cluster_id": cluster_id_by_article.get(int(b["id"])),
                 "company": comp,
                 "source_name": b["source_name"],
                 "title": b["title"],
@@ -287,6 +311,8 @@ async def build_magazine_issue(
                 "date": (b.get("published_at") or "")[:10],
                 "url": b["url"],
                 "hn_points": int(b.get("hn_points") or 0),
+                "alternate_sources": [],
+                "is_official_blog": True,
             }
         )
         if len(company_blogs) >= 10:
@@ -309,12 +335,15 @@ async def build_magazine_issue(
     timeline_out = [
         {
             "article_id": t["article_id"],
+            "cluster_id": t["cluster_id"],
             "date": t["date"],
             "headline": t["headline"],
             "section": t["section"],
             "region": t["region"],
             "url": t["primary_url"],
             "hn_points": t["hn_points"],
+            "alternate_sources": t["alternate_sources"],
+            "is_official_blog": False,
         }
         for t in timeline
     ]

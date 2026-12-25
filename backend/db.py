@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS article_reader_cache (
     read_minutes INTEGER NOT NULL DEFAULT 0,
     message TEXT,
     fetched_at TEXT NOT NULL,
+    cache_version INTEGER NOT NULL DEFAULT 1,
     FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
 );
 """
@@ -202,7 +203,6 @@ def connect(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
     path = get_db_path(db_path)
     conn = sqlite3.connect(str(path), timeout=30.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA busy_timeout=15000;")
     try:
@@ -217,7 +217,16 @@ def connect(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
 
 def init_db(db_path: Path | str | None = None) -> None:
     with connect(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(SCHEMA_SQL)
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(article_reader_cache)").fetchall()
+        }
+        if "cache_version" not in cols:
+            conn.execute(
+                "ALTER TABLE article_reader_cache ADD COLUMN cache_version INTEGER NOT NULL DEFAULT 1"
+            )
         for src in SOURCES:
             conn.execute(
                 """

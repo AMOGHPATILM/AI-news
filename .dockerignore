@@ -18,3 +18,5 @@ exports
 tests
 *.md
 !README.md
+.agents/
+

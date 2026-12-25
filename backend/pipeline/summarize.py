@@ -12,6 +12,8 @@ from backend.config import get_settings
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
 WHITESPACE_RE = re.compile(r"\s+")
 BARE_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+LEADING_PUNCT_RE = re.compile(r"^[\s,.;:\-–—/|]+")
+GIFT_ARTICLE_URL_RE = re.compile(r"^gift article:\s*https?://\S+\s*[.!?]?\s*$", re.IGNORECASE)
 IMAGE_CAPTION_RE = re.compile(
     r"(?:logo on a .+ background|abstract 3d digital art|hero image|illustration showing|photo credit)",
     re.IGNORECASE,
@@ -27,6 +29,19 @@ def _ensure_period(text: str) -> str:
     return t
 
 
+def _is_synthetic_stub(raw: str) -> bool:
+    low = raw.lower()
+    if raw.startswith(("Discussion on Hacker News", "International report indexed by GDELT")):
+        return True
+    if raw.startswith("Reported by ") and "indexed via Google News" in raw:
+        return True
+    if GIFT_ARTICLE_URL_RE.match(raw):
+        return True
+    if low.startswith(("http://", "https://")) and " " not in raw:
+        return True
+    return False
+
+
 def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) -> str:
     """Build a crisp, factual 2-3 sentence summary in original wording strictly from real snippets."""
     candidates: list[str] = []
@@ -35,9 +50,9 @@ def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) 
         raw = WHITESPACE_RE.sub(" ", (a.get("raw_summary") or "").strip())
         if not raw:
             continue
-        if raw.startswith(("Discussion on Hacker News", "International report indexed by GDELT")):
+        if _is_synthetic_stub(raw):
             continue
-        raw = WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw)).strip(" .:-")
+        raw = LEADING_PUNCT_RE.sub("", WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw))).strip(" .:-")
         if not raw or len(raw) < 25:
             continue
         candidates.append(raw)
@@ -64,11 +79,15 @@ def extractive_summary(articles: list[dict[str, Any]], primary: dict[str, Any]) 
             extra_note = _provenance_sentence(articles, primary)
             return f"{selected[0]} {extra_note}".strip()
 
-    # Fallback for metadata-only entries (GDELT/HN link stubs): stay 100% factual, zero fabrication.
+    # Fallback for metadata-only entries (GDELT/HN/GNews link stubs): stay 100% factual, zero fabrication.
     raw_primary = WHITESPACE_RE.sub(" ", (primary.get("raw_summary") or "").strip())
-    if raw_primary and not IMAGE_CAPTION_RE.search(raw_primary) and not raw_primary.startswith("http"):
-        cleaned = WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw_primary)).strip()
-        if cleaned:
+    if (
+        raw_primary
+        and not _is_synthetic_stub(raw_primary)
+        and not IMAGE_CAPTION_RE.search(raw_primary)
+    ):
+        cleaned = LEADING_PUNCT_RE.sub("", WHITESPACE_RE.sub(" ", BARE_URL_RE.sub("", raw_primary))).strip(" .:-")
+        if cleaned and cleaned.lower() != "gift article":
             return f"{_ensure_period(cleaned)} {_provenance_sentence(articles, primary)}".strip()
     return _provenance_sentence(articles, primary)
 

@@ -56,12 +56,16 @@ def _entry_date(entry: Any) -> datetime | None:
 
 
 def _entry_summary(entry: Any) -> str:
-    raw = entry.get("summary") or entry.get("description") or ""
-    if not raw:
-        content_list = entry.get("content") or []
-        if content_list and isinstance(content_list, list):
-            raw = content_list[0].get("value", "")
-    return clean_html_text(str(raw), max_len=1600)
+    raw_summary = entry.get("summary") or entry.get("description") or ""
+    cleaned_summary = clean_html_text(str(raw_summary), max_len=1600) if raw_summary else ""
+    cleaned_content = ""
+    content_list = entry.get("content") or []
+    if content_list and isinstance(content_list, list):
+        first = content_list[0]
+        raw_content = first.get("value", "") if isinstance(first, dict) else ""
+        if raw_content:
+            cleaned_content = clean_html_text(str(raw_content), max_len=1600)
+    return cleaned_content if len(cleaned_content) > len(cleaned_summary) else cleaned_summary
 
 
 def _entry_author(entry: Any) -> str:

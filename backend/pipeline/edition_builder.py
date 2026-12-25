@@ -195,6 +195,7 @@ async def build_edition(
                 ON CONFLICT(cluster_key) DO UPDATE SET
                     window_start = excluded.window_start,
                     window_end = excluded.window_end,
+                    range_days = excluded.range_days,
                     headline = excluded.headline,
                     summary = excluded.summary,
                     summary_method = excluded.summary_method,
@@ -219,7 +220,7 @@ async def build_edition(
                     ck,
                     ws_iso,
                     we_iso,
-                    range_days,
+                    resolved_days,
                     c["headline"],
                     c["summary"],
                     c["summary_method"],

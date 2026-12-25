@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -39,17 +40,64 @@ def _informative_tokens(text: str) -> set[str]:
     return {t for t in tokens if len(t) >= 3 and t not in STOPWORDS}
 
 
+def _is_stub_summary(article: dict[str, Any]) -> bool:
+    if article.get("published_source") == "gdelt_doc_2":
+        return True
+    raw = (article.get("raw_summary") or "").strip()
+    if not raw:
+        return True
+    low = raw.lower()
+    if low.startswith(("http://", "https://", "gift article: http://", "gift article: https://")):
+        return True
+    if raw.startswith(("Discussion on Hacker News", "International report indexed by GDELT")):
+        return True
+    if raw.startswith("Reported by ") and "indexed via Google News" in raw:
+        return True
+    return False
+
+
+def _is_google_news_wrapper(article: dict[str, Any]) -> bool:
+    url = (article.get("url") or "").lower()
+    return article.get("source_id") == "google_news_rss" or "news.google.com/rss/articles/" in url
+
+
+def _is_pdf_url(url: str) -> bool:
+    try:
+        return urlparse((url or "").strip()).path.lower().endswith(".pdf")
+    except ValueError:
+        return False
+
+
+def _is_twitter_url(url: str) -> bool:
+    try:
+        host = urlparse((url or "").strip()).netloc.lower()
+    except ValueError:
+        return False
+    for prefix in ("www.", "mobile.", "m."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    return host in ("twitter.com", "x.com")
+
+
 def _primary_score(article: dict[str, Any]) -> tuple[float, int, int, str]:
     src = SOURCE_BY_ID.get(article["source_id"])
     tier = src.quality_tier if src else 3.0
-    # Prefer rich summaries over metadata-only GDELT/HN link stubs.
-    meta_only = article.get("published_source") == "gdelt_doc_2"
-    hn_stub = (
-        article.get("source_id") == "hacker_news"
-        and article.get("raw_summary", "").startswith("Discussion on Hacker News")
-    )
-    summary_bonus = 0 if (meta_only or hn_stub) else 1
-    summary_len = min(len(article.get("raw_summary") or ""), 800)
+    url = (article.get("url") or "").strip()
+    is_gnews = _is_google_news_wrapper(article)
+    is_pdf = _is_pdf_url(url)
+    is_twitter = _is_twitter_url(url)
+    is_stub = _is_stub_summary(article)
+
+    # Strongly prefer direct readable publisher URLs over wrappers, PDFs, and X/Twitter links.
+    if is_gnews:
+        tier -= 2.5
+    if is_pdf:
+        tier -= 1.5
+    if is_twitter:
+        tier -= 1.8
+
+    summary_bonus = 0 if (is_gnews or is_pdf or is_twitter or is_stub) else 1
+    summary_len = 0 if is_stub else min(len(article.get("raw_summary") or ""), 800)
     return (tier + (0.6 if summary_bonus else 0.0), summary_bonus, summary_len, article.get("published_at", ""))
 
 
@@ -128,7 +176,7 @@ def cluster_articles(
     if n > 1:
         corpus = [
             f"{a.get('title', '')} {a.get('title', '')} {(a.get('raw_summary') or '')[:180]}"
-            if not (a.get("raw_summary") or "").startswith(("International report indexed by GDELT", "Discussion on Hacker News"))
+            if not _is_stub_summary(a)
             else a.get("title", "")
             for a in articles
         ]

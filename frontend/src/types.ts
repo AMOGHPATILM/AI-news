@@ -156,35 +156,65 @@ export interface ReaderBlock {
 }
 
 export interface ReaderComment {
-  id: string;
+  id?: string;
   author: string;
-  created_at: string;
+  created_at: string | null;
   text: string;
-  reply_count: number;
+  reply_count?: number;
+}
+
+export interface ReaderSwitchedFrom {
+  article_id: number;
+  source_name: string;
+  url: string;
+  reason: string;
 }
 
 export interface ReaderAlternateSource {
-  id: number;
-  source_id: string;
+  id?: number;
+  article_id?: number;
+  source_id?: string;
   source_name: string;
-  source_domain: string;
+  source_domain?: string;
   url: string;
-  title: string;
-  published_at: string;
+  title?: string;
+  published_at?: string;
+  is_primary?: boolean;
+  reader_status?: string | null;
   hn_object_id?: string | null;
   arxiv_id?: string | null;
 }
 
+export interface ReaderTarget {
+  clusterId?: number | null;
+  articleId: number;
+  title: string;
+  sourceId?: string;
+  sourceName: string;
+  sourceDomain?: string;
+  company?: string | null;
+  region?: string | null;
+  url: string;
+  publishedAt?: string | null;
+  summary?: string;
+  isOfficialBlog?: boolean;
+  alternateSources?: ReaderAlternateSource[];
+}
+
 export interface ReaderPayload {
   article_id: number;
+  cluster_id?: number | null;
   source_id: string;
   source_name: string;
-  source_domain: string;
+  source_domain?: string;
+  company?: string | null;
+  is_official_blog?: boolean;
   url: string;
+  canonical_url?: string;
   title: string;
-  author: string;
-  published_at: string;
-  region: string;
+  author: string | null;
+  published_at: string | null;
+  region: string | null;
   status: "ok" | "partial" | "blocked" | "error";
   http_status: number | null;
   blocks: ReaderBlock[];
@@ -193,6 +223,8 @@ export interface ReaderPayload {
   read_minutes: number;
   message: string | null;
   cached: boolean;
+  fetched_at?: string;
+  switched_from?: ReaderSwitchedFrom | null;
   extra_links: {
     arxiv_html?: string;
     arxiv_pdf?: string;
@@ -212,6 +244,7 @@ export interface CompanyBlogSummary {
 
 export interface CompanyBlogPost {
   id: number;
+  cluster_id?: number | null;
   source_id: string;
   source_name: string;
   source_domain: string;
@@ -223,13 +256,14 @@ export interface CompanyBlogPost {
   published_at: string;
   region: string;
   hn_points: number;
-  reader_status: string | null;
+  reader_status: "ok" | "partial" | "blocked" | "error" | string | null;
 }
 
 export interface CompanyBlogsResponse {
   companies: CompanyBlogSummary[];
   posts: CompanyBlogPost[];
   total_posts: number;
+  archive_total_posts?: number;
 }
 
 export interface MagazineMonthOption {
@@ -239,8 +273,18 @@ export interface MagazineMonthOption {
   article_count: number;
 }
 
+export interface MagazineAlternateSource {
+  article_id: number;
+  source_id?: string;
+  source_name: string;
+  url: string;
+  is_primary?: boolean;
+  reader_status?: string | null;
+}
+
 export interface MagazineStory {
   article_id: number;
+  cluster_id?: number | null;
   cluster_key: string;
   headline: string;
   summary: string;
@@ -252,6 +296,8 @@ export interface MagazineStory {
   domain_count: number;
   hn_points: number;
   primary_url: string;
+  is_official_blog?: boolean;
+  alternate_sources?: MagazineAlternateSource[];
   sources: {
     article_id: number;
     source_id: string;
@@ -264,6 +310,7 @@ export interface MagazineStory {
 
 export interface MagazineBlogItem {
   article_id: number;
+  cluster_id?: number | null;
   company: string;
   source_name: string;
   title: string;
@@ -271,16 +318,21 @@ export interface MagazineBlogItem {
   date: string;
   url: string;
   hn_points: number;
+  is_official_blog?: boolean;
+  alternate_sources?: MagazineAlternateSource[];
 }
 
 export interface MagazineTimelineItem {
   article_id: number;
+  cluster_id?: number | null;
   date: string;
   headline: string;
   section: string;
   region: string;
   url: string;
   hn_points: number;
+  is_official_blog?: boolean;
+  alternate_sources?: MagazineAlternateSource[];
 }
 
 export interface MagazineIssue {
